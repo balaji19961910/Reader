@@ -1,0 +1,263 @@
+// ---------------------------------------------------------------------------
+// Vault sync — the notes come straight from the vault's GitHub repository.
+//
+// Text (notes, pages, .learn/config.json, .learn/media.json) is read from git
+// with a read-only token; big files (audio, PDFs) stay in Google Drive and are
+// found through .learn/media.json. Only files whose git blob changed since the
+// last sync are downloaded, so a normal sync is one or two small requests.
+// ---------------------------------------------------------------------------
+
+import { get, set, del, keys, delMany } from "idb-keyval";
+
+export interface VaultConf {
+  repo: string; // "owner/name"
+  branch: string;
+  token: string; // fine-grained token: Contents → read-only, this repo only
+}
+export interface VaultConfig {
+  version: number;
+  areas: { id: string; title: string; folder: string; home?: string; chapterTable?: string }[];
+  skip: string[];
+  text: string[];
+  media: { index: string; audioRoot: string; files: string; binary: string[] };
+  player?: Record<string, unknown>;
+  plan?: { notes: string[]; holidays?: string };
+  progress?: { folder: string };
+  practice?: { folder: string; runners?: string[]; topics?: { folderPattern: string; notes: string } };
+}
+export interface VaultData {
+  repo: string;
+  branch: string;
+  commit: string;
+  synced: number;
+  files: Record<string, { sha: string; text: string; big?: boolean }>;
+}
+
+const CONF_KEY = "vault:conf";
+const DATA_KEY = "vault:data";
+const CONFIG_PATH = ".learn/config.json";
+const MAX_FILE = 8e6; // larger text files are left out
+const PARALLEL = 6;
+const TIMEOUT = 30000; // per request: a stalled request fails instead of hanging the sync
+
+export function vaultConf(): VaultConf | null {
+  try {
+    const c = JSON.parse(localStorage.getItem(CONF_KEY) || "null");
+    return c?.repo && c?.token ? c : null;
+  } catch {
+    return null;
+  }
+}
+export function setVaultConf(c: VaultConf | null) {
+  if (c) localStorage.setItem(CONF_KEY, JSON.stringify(c));
+  else localStorage.removeItem(CONF_KEY);
+}
+export async function forgetVault() {
+  setVaultConf(null);
+  await del(DATA_KEY);
+  await delMany((await keys()).filter((k) => String(k).startsWith(BIG_KEY)));
+}
+
+// Large files (the HTML pages with pictures inside: about half of the vault's bytes) are kept under their own
+// key and read only when one is opened. Reading the whole vault copy at every start stays small.
+const BIG = 200_000; // characters
+const BIG_KEY = "vault:big:";
+// Only pages: the library reads every other file (.learn/media.json is 0.5 MB) when it is built.
+const apart = (path: string, text: string) => path.endsWith(".html") && text.length > BIG;
+export async function loadVault(): Promise<VaultData | undefined> {
+  const v = await get<VaultData>(DATA_KEY);
+  if (!v) return v;
+  let changed = false;
+  for (const [path, f] of Object.entries(v.files)) {
+    if (!f.big && apart(path, f.text)) {
+      // copies saved before large pages had their own key: move them out once
+      await set(BIG_KEY + f.sha, f.text);
+      f.text = "";
+      f.big = true;
+      changed = true;
+    } else if (f.big && !path.endsWith(".html")) {
+      // a non-page file stored apart by an earlier version: bring it back
+      f.text = (await get<string>(BIG_KEY + f.sha)) ?? "";
+      delete f.big;
+      changed = true;
+    }
+  }
+  if (changed) await set(DATA_KEY, v);
+  return v;
+}
+/** The text of a file kept under its own key (see BIG). */
+export async function bigText(sha: string): Promise<string> {
+  return (await get<string>(BIG_KEY + sha)) ?? "";
+}
+
+// dev only: ?ghApi=<url> points the sync at a local stand-in for api.github.com
+function apiBase(): string {
+  const dev = (import.meta as any).env?.DEV;
+  return (dev && new URLSearchParams(location.search).get("ghApi")) || "https://api.github.com";
+}
+
+async function gh(
+  c: VaultConf,
+  path: string,
+  raw = false,
+  opts: { method?: string; body?: unknown; allow404?: boolean; write?: boolean } = {},
+): Promise<Response> {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), TIMEOUT);
+  try {
+    const r = await fetch(`${apiBase()}/repos/${c.repo}${path}`, {
+      method: opts.method || "GET",
+      headers: {
+        Authorization: `Bearer ${c.token}`,
+        Accept: raw ? "application/vnd.github.raw+json" : "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        ...(opts.body ? { "Content-Type": "application/json" } : {}),
+      },
+      body: opts.body ? JSON.stringify(opts.body) : undefined,
+      signal: ctl.signal,
+      cache: "no-store",
+    });
+    if (r.status === 401) throw new Error("GitHub token not accepted — make a new one (⚙).");
+    if (r.status === 403 && r.headers.get("x-ratelimit-remaining") === "0")
+      throw new Error("GitHub rate limit reached — try again in an hour.");
+    if (opts.write && (r.status === 403 || r.status === 404))
+      throw new Error("The GitHub token can only read. To save progress, give it Contents: Read and write (⚙).");
+    if (r.status === 404 && opts.allow404) return r;
+    if (r.status === 404) throw new Error(`GitHub: ${c.repo} not found, or the token cannot read it.`);
+    if (opts.write && (r.status === 409 || r.status === 422)) return r; // stale sha: the caller retries
+    if (!r.ok) throw new Error(`GitHub error ${r.status}`);
+    return r;
+  } catch (e: any) {
+    if (e?.name === "AbortError") throw new Error("GitHub did not answer in time.");
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Glob with * and ** (enough for config patterns like "*.md"). */
+function globRe(p: string): RegExp {
+  const s = p.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*\*/g, "\0").replace(/\*/g, "[^/]*").replace(/\0/g, ".*");
+  return new RegExp(`(^|/)${s}$`, "i");
+}
+
+export function wanted(cfg: VaultConfig, path: string): boolean {
+  if (path.startsWith(".learn/")) return path.endsWith(".json");
+  const pf = cfg.progress?.folder;
+  if (pf && path.startsWith(pf + "/")) return path.endsWith(".md");
+  if (cfg.practice?.runners?.includes(path)) return true; // the practice app's test drivers (driver.py, driver.js, viz)
+  const pr = cfg.practice?.folder;
+  if (pr && path.startsWith(pr + "/"))   // problem folders: metadata, statement, tests, code (large tests stay out)
+    return !cfg.media.binary.some((b) => globRe(b).test(path)) && /\.(json|md|java|py|js|rs)$/.test(path);
+  const parts = path.split("/");
+  if (parts.slice(0, -1).some((d) => d.startsWith(".") || cfg.skip.includes(d))) return false;
+  if (!cfg.areas.some((a) => path.startsWith(a.folder + "/"))) return false;
+  if (cfg.media.binary.some((b) => globRe(b).test(path))) return false;
+  return cfg.text.some((t) => globRe(t).test(path));
+}
+
+/**
+ * Bring the local copy up to date with the branch head.
+ * Returns how many files came down and whether anything changed.
+ */
+export async function syncVault(
+  onProgress?: (done: number, total: number) => void,
+): Promise<{ changed: number; removed: number; upToDate: boolean; data: VaultData }> {
+  const c = vaultConf();
+  if (!c) throw new Error("Vault not set up — add the GitHub repository and token (⚙).");
+  let data = (await loadVault()) || null; // loadVault also repairs how large files are stored
+  if (data && (data.repo !== c.repo || data.branch !== c.branch)) data = null;
+
+  const br = await (await gh(c, `/branches/${encodeURIComponent(c.branch)}`)).json();
+  const commit: string = br.commit.sha;
+  const treeSha: string = br.commit.commit.tree.sha;
+  if (data && data.commit === commit) return { changed: 0, removed: 0, upToDate: true, data };
+
+  const tree = await (await gh(c, `/git/trees/${treeSha}?recursive=1`)).json();
+  if (tree.truncated) console.warn("vault: git tree listing was truncated; some files may be missing");
+  const blobs = new Map<string, { sha: string; size: number }>();
+  for (const e of tree.tree as { path: string; type: string; sha: string; size?: number }[])
+    if (e.type === "blob") blobs.set(e.path, { sha: e.sha, size: e.size || 0 });
+
+  const old = data?.files || {};
+  const files: VaultData["files"] = {};
+  const fetchText = async (path: string) =>
+    (await gh(c, `/git/blobs/${blobs.get(path)!.sha}`, true)).text();
+
+  // the config decides which files are wanted, so it comes first
+  const cfgEntry = blobs.get(CONFIG_PATH);
+  if (!cfgEntry) throw new Error(`${CONFIG_PATH} is missing in ${c.repo}@${c.branch}.`);
+  files[CONFIG_PATH] =
+    old[CONFIG_PATH]?.sha === cfgEntry.sha ? old[CONFIG_PATH] : { sha: cfgEntry.sha, text: await fetchText(CONFIG_PATH) };
+  const cfg = JSON.parse(files[CONFIG_PATH].text) as VaultConfig;
+
+  const todo: string[] = [];
+  for (const [path, b] of blobs) {
+    if (path === CONFIG_PATH || !wanted(cfg, path) || b.size > MAX_FILE) continue;
+    if (old[path]?.sha === b.sha) files[path] = old[path];
+    else todo.push(path);
+  }
+  let done = 0;
+  onProgress?.(0, todo.length);
+  const queue = [...todo];
+  await Promise.all(
+    Array.from({ length: Math.min(PARALLEL, queue.length) }, async () => {
+      for (let p = queue.shift(); p; p = queue.shift()) {
+        const sha = blobs.get(p)!.sha;
+        const text = await fetchText(p);
+        if (apart(p, text)) {
+          await set(BIG_KEY + sha, text);
+          files[p] = { sha, text: "", big: true };
+        } else files[p] = { sha, text };
+        onProgress?.(++done, todo.length);
+      }
+    }),
+  );
+  const removed = Object.keys(old).filter((p) => !files[p]).length;
+  const changed = todo.length + (old[CONFIG_PATH]?.sha === cfgEntry.sha ? 0 : 1);
+  data = { repo: c.repo, branch: c.branch, commit, synced: Date.now(), files };
+  await set(DATA_KEY, data);
+  // drop large-file copies that no file points to any more
+  const live = new Set(Object.values(files).filter((f) => f.big).map((f) => BIG_KEY + f.sha));
+  await delMany((await keys()).filter((k) => String(k).startsWith(BIG_KEY) && !live.has(String(k))));
+  return { changed, removed, upToDate: false, data };
+}
+
+const b64 = (text: string) => {
+  const bytes = new TextEncoder().encode(text);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+};
+const encPath = (p: string) => p.split("/").map(encodeURIComponent).join("/");
+
+/**
+ * Write one file in the progress folder as one commit (GitHub Contents API).
+ * Reader writes nothing else: any other path is refused here, whatever the token allows.
+ * The local copy is updated too, so the next sync does not download the file again.
+ */
+export async function putProgressFile(folder: string, path: string, text: string, message: string): Promise<string> {
+  const c = vaultConf();
+  if (!c) throw new Error("Vault not set up (⚙).");
+  if (!folder || !path.startsWith(folder.replace(/\/$/, "") + "/") || !path.endsWith(".md") || path.includes(".."))
+    throw new Error(`Refusing to write ${path}: Reader writes only ${folder}/<device>.md.`);
+  const url = `/contents/${encPath(path)}`;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const cur = await gh(c, `${url}?ref=${encodeURIComponent(c.branch)}`, false, { allow404: true });
+    const sha = cur.status === 404 ? undefined : (await cur.json()).sha;
+    const r = await gh(c, url, false, {
+      method: "PUT",
+      write: true,
+      body: { message, content: b64(text), branch: c.branch, ...(sha ? { sha } : {}) },
+    });
+    if (r.status === 409 || r.status === 422) continue; // someone moved the file between our two calls
+    const j = await r.json();
+    const data = await get<VaultData>(DATA_KEY);
+    if (data && data.repo === c.repo && data.branch === c.branch) {
+      data.files[path] = { sha: j.content.sha, text };
+      await set(DATA_KEY, data);
+    }
+    return j.commit?.sha || "";
+  }
+  throw new Error("GitHub kept rejecting the progress file; try again later.");
+}

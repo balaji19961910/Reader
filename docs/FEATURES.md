@@ -1,0 +1,164 @@
+# Reader — features and changelog
+
+> Feature reference for the reading side of the app. For setup see the [README](../README.md);
+> for how the Study system works see the [EDD](EDD.md).
+
+A privacy-first, cross-platform reader for **ebooks, audiobooks, and any text/code file**
+— no ads, no tracking, no unnecessary data collection. Runs on **macOS, Windows, Android,
+iPad/iOS, and the web** from a single codebase.
+
+Built with **Tauri 2** (Rust shell) + **Vite** + **TypeScript**, using
+[foliate-js](https://github.com/johnfactotum/foliate-js) for book rendering and
+[CodeMirror 6](https://codemirror.net/) for the text/code viewer.
+
+App identifier: `com.balaji.reader` · Current version: **1.2.0**
+
+---
+
+## Why this exists
+
+Most readers either show ads, collect data, or only offer a paged view. This one is
+local-first, open, and supports **continuous scroll** as well as classic pagination.
+
+---
+
+## Changelog
+
+Versions follow `MAJOR.MINOR.PATCH` and are bumped automatically by
+[`release/release.sh`](release/release.sh) — see *Updating* below. Full history lives in
+[`release/version.json`](release/version.json) and shows on the in-app Help page.
+
+- **1.2.0** — Selective Google Drive sync (opt-in per book, furthest-progress merge);
+  server-side cloud moves (no re-upload when re-foldering); folder library with
+  drag-and-drop and long-press move/copy; settings split into collapsible Display, Fonts
+  and Margins groups; TTS + audiobook player with 0.25×–3× speed presets; offline eviction
+  of unopened downloads.
+- **1.1.0** — Reader enhancements: reading view, player and library refinements.
+- **1.0.0 – 1.0.6** — Initial release, Android signing/APK build, layout fixes.
+
+---
+
+## Features
+
+### Reading
+- **Multi-format rendering** via foliate-js — **EPUB** (2 & 3), **MOBI / AZW3**,
+  **FB2 / FBZ**, **CBZ**, **PDF** (experimental)
+- **Universal text/code viewer** (CodeMirror) — **TXT, Markdown, HTML, XML, JSON** and source
+  files for ~50 languages open with syntax highlighting; **Markdown/HTML** get a **Rendered ↔
+  Source** toggle, and Source is **editable + saveable** (back into the library or a download)
+- **Open once or add to library** — opening any file asks whether to keep it or just view it
+- **Scroll view _and_ page view** — live toggle (no re-render)
+- **Folder-structured library** — covers + progress bars, **folders** (create / rename / delete,
+  breadcrumb navigation, move books between folders), **most recently opened first**,
+  **multi-select import**
+- **Resume** — reopens to the exact last position per book (survives refresh/close);
+  **auto-restores the last book** on launch
+- **Contents panel** — **Chapters** (jump to any, including chapters **nested inside parts**),
+  **Bookmarks**, and **Highlights**
+- **In-app Help & guide** — a built-in, platform-aware user guide covering every feature and
+  tip, opened from the **?** button in the Library
+- **Search** — find in the **current chapter** or the **whole book**, with highlighted
+  excerpts; tap a result to jump
+- **Go to** — jump by **percentage**, or by **page number** if the book has a page list
+- **Bookmarks** — bookmark the current page; jump to / delete from the panel
+- **Highlights & notes** — select text → colour highlight (yellow/green/blue/pink),
+  add a note, or copy; highlights persist and redraw on reopen
+- **Book details page** (ⓘ on each library book, or in the reader's Contents panel) — cover,
+  metadata (format, size, language, publisher), **total words / characters / pages**, a chapter
+  list (**including chapters nested inside parts**) with **per-chapter page ranges** (estimated
+  for your current font size & margins), **editable title/author** (saved in-app, and written
+  into the EPUB file), and **audiobook linking** (see below)
+
+### Listening
+- **Read aloud (TTS)** — play / pause / **stop**; starts from your **selection** (or the
+  first word of the current view); auto-scroll; voice + speed.
+  Uses **Web Speech** on desktop/iOS and the **native Android TextToSpeech** engine on Android
+- **Configurable read-along highlight** — highlight the **current word**, the **current
+  sentence**, or **both at once**. Each layer is **fully styleable** (Settings → Read aloud →
+  ⚙): background & text colour with **opacity**, **underline** (solid / double / dotted /
+  dashed / wavy) and thickness, **strike-through**, **font style** and **font weight
+  (100–900)**. A live preview shows the result
+- **Audiobook** — link audio (M4B/MP3/…) from the **book details page**; choose a **folder**
+  *or* **individual files** (every platform). The **mapper** assigns files to chapters
+  (incl. chapters **nested inside parts**): **reorder** with ▲▼, **pin** some manually, tick the
+  target chapters and **Auto-fill** the rest in order. One file can span several chapters;
+  several files can share one. Non-audio files are ignored
+- **Audio queue** — a horizontal **queue strip** (current centred) + an expandable **track list**
+  with durations; **per-file resume** (each file remembers where you left off, toggleable),
+  **repeat off / one / all**, and a per-book **continuous mode** that plays straight through like
+  a music player, ignoring the chapter map
+- **Player bar** — **TTS** is one simple bar (**⏪10s · play/pause · stop · 10s⏩ · speed**);
+  **audiobooks** use **⏪10s · play · 10s⏩ · ⋮** with a *more* sheet (repeat, prev/stop/next,
+  speed, resume). The ▶ button chooses Text-to-speech or Audiobook
+- **Speed** — a slider from **0.05× to 10×** (1× centred, exponential so slow speeds get fine
+  control) plus presets **0.25× · 0.5× · 0.75× · 1× · 1.25× · 1.5× · 1.75× · 2× · 3×**
+- **Auto-advance** — keep playback (TTS *and* audiobooks) flowing into the next chapter, or stop
+  at each chapter's end (toggle in Settings → Reading aids)
+- **Headphone / lock-screen controls** — hardware & Bluetooth media buttons (play / pause /
+  skip) drive both TTS and the audiobook via the Media Session API
+
+### Sync & backup (opt-in)
+- **Google Drive sign-in** (Library → **⟳ Sync**) — OAuth per platform: token popup on web,
+  loopback + PKCE on desktop, Custom Tab + custom-scheme on Android. Your data lives in **your
+  own Drive**; nothing touches a server we run
+- **Progress sync** — reading position, bookmarks/highlights and audio position merge with
+  **furthest-progress-wins** (page 20 beats page 12). **Themes & settings stay per-device**
+- **Whole-library sync, your choice** — per book, **Add to / Remove from cloud library** on its
+  details page. Synced books are stored as their **original files in your folder structure**,
+  mirrored inside the Drive `Reader` folder (browsable), with audiobooks under an opt-in toggle
+- **Offline backup file** — Export/Import a portable JSON of your progress without the cloud
+- See [`SYNC_SETUP`](src/cloud.ts) (the `SYNC_CONFIG` block) for the per-platform OAuth client ids
+
+### Appearance
+- **Themes** — Light, Paper, Sepia, Gray, Dark, Nord, Solarized Dark, OLED Black — each with its
+  own **multi-colour progress/slider gradient** and a sleek, slim **theme-specific scrollbar**
+- **Typography** — font family, size, line spacing, **text alignment** (left/center/right/
+  justify), **hyphenation**, and **4 independent margins** (top/right/bottom/left); trailing
+  space in scroll mode so the end isn't glued to the edge
+- **Bundled reading fonts** (OFL, inlined for offline use) — Literata, Bitter, Lora,
+  Merriweather, Inter, Atkinson Hyperlegible, OpenDyslexic
+- **Immersive view** — auto-hiding bars that float over the content (no reflow),
+  with an "always show header" option
+- **Keep screen awake** while reading (prevents the OS auto-dim / sleep)
+
+### Platform & system
+- **File associations** — "Open with Reader" for `.epub`, `.mobi`, `.azw3`, `.fb2`, `.cbz`,
+  `.pdf` (macOS, Windows, Linux, Android; iOS Document Types)
+- **Float over other apps** — always-on-top + focus-based opacity (desktop) /
+  **Picture-in-Picture** (Android, YouTube-style) via the 📌 button
+- **Hardware keys** — ◀◀/▶▶ media keys turn pages on macOS (no `fn`), arrow keys everywhere,
+  and **volume-button paging** on Android (released automatically while reading aloud)
+- **Platform-aware settings** — only the relevant options are shown per platform; everything
+  is toggleable
+
+### Notes / known limits
+- **TTS read-along highlight** (word *and* sentence) needs the speech engine to report word
+  boundaries — `onboundary` on desktop/iOS, `onRangeStart` (Android 8+) on Android. A few
+  voices don't report them, in which case speech still works without the moving highlight.
+- **Audiobook sync is chapter-level** — plain audio files carry no per-word timing, so there's
+  no read-along word highlight for audiobooks (that needs an EPUB3 media-overlay book).
+- **File associations** are configured once in
+  [`tauri.conf.json`](src-tauri/tauri.conf.json) (`bundle.fileAssociations`); Tauri registers
+  them per-platform at build time. Re-install the app after building for the OS to pick them up.
+- **Picture-in-Picture is Android-only.** iOS restricts PiP to video playback, so the reader
+  can't float over other apps on iPhone/iPad.
+- Opening books from **Google Drive** (or any cloud) already works through the system file
+  picker / "Open with" — the file is copied into the library on open.
+- **Cloud sync needs your own OAuth client ids** (free) — create them in Google Cloud Console
+  and paste them into `SYNC_CONFIG` in [`src/cloud.ts`](src/cloud.ts); see the comments there.
+- **Unsupported (for now):** binary document formats like **DOCX, CBR (RAR comics), DjVu** —
+  those need heavy converters/WASM. Plain-text and source formats are all covered by the viewer.
+
+---
+
+## Recommended IDE setup
+
+- [VS Code](https://code.visualstudio.com/) + [Tauri extension](https://marketplace.visualstudio.com/items?itemName=tauri-apps.tauri-vscode) + [rust-analyzer](https://marketplace.visualstudio.com/items?itemName=rust-lang.rust-analyzer)
+
+---
+
+## Privacy
+
+No analytics, no ads, no tracking. The network is used only for what you turn on: Google
+Drive (book sync, Study audio) and the vault's GitHub repository (Study notes). All books,
+reading positions, bookmarks, highlights, review schedules and settings stay on the device.

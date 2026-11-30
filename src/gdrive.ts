@@ -13,7 +13,11 @@
 import { OAuthClient, SyncProvider, googleClient, registerProvider } from "./cloud";
 import { platform } from "./desktop";
 
-const SCOPE = "https://www.googleapis.com/auth/drive.file";
+// drive.file → the app's own sync files; drive.readonly → the Study library and the
+// audio that Drive for desktop uploaded (files this app did not create).
+const SCOPE_FILE = "https://www.googleapis.com/auth/drive.file";
+const SCOPE_READ = "https://www.googleapis.com/auth/drive.readonly";
+const SCOPE = `${SCOPE_FILE} ${SCOPE_READ}`;
 const API = "https://www.googleapis.com/drive/v3";
 const UPLOAD = "https://www.googleapis.com/upload/drive/v3";
 const AUTH_BASE = "https://accounts.google.com/o/oauth2/v2/auth";
@@ -23,10 +27,12 @@ const TOK = "gdrive:access";
 const EXP = "gdrive:expiry";
 const EMAIL = "gdrive:email";
 const REFRESH = "gdrive:refresh";
+const GRANTED = "gdrive:scope";
 
-type TokenResp = { access_token: string; refresh_token?: string; expires_in: number };
+type TokenResp = { access_token: string; refresh_token?: string; expires_in: number; scope?: string };
 
 function storeTokens(t: TokenResp): void {
+  if (t.scope) localStorage.setItem(GRANTED, t.scope);
   if (t.access_token) localStorage.setItem(TOK, t.access_token);
   localStorage.setItem(EXP, String(Date.now() + ((t.expires_in || 3600) - 60) * 1000));
   if (t.refresh_token) localStorage.setItem(REFRESH, t.refresh_token);
@@ -77,7 +83,7 @@ function loadGis(): Promise<void> {
 
 async function webAuth(prompt: "consent" | ""): Promise<void> {
   await loadGis();
-  const token: { access_token: string; expires_in: number } = await new Promise(
+  const token: { access_token: string; expires_in: number; scope?: string } = await new Promise(
     (resolve, reject) => {
       const client = (window as any).google.accounts.oauth2.initTokenClient({
         client_id: clientId(),
@@ -91,6 +97,7 @@ async function webAuth(prompt: "consent" | ""): Promise<void> {
   );
   localStorage.setItem(TOK, token.access_token);
   localStorage.setItem(EXP, String(Date.now() + (token.expires_in - 60) * 1000));
+  if (token.scope) localStorage.setItem(GRANTED, token.scope);
 }
 
 // --- Desktop sign-in: system browser + 127.0.0.1 loopback + PKCE ----------
@@ -351,6 +358,7 @@ export const googleDrive: SyncProvider = {
     localStorage.removeItem(EXP);
     localStorage.removeItem(EMAIL);
     localStorage.removeItem(REFRESH);
+    localStorage.removeItem(GRANTED);
     clearFolderCache();
   },
 
@@ -457,6 +465,87 @@ export const googleDrive: SyncProvider = {
     return true;
   },
 };
+
+// ---------------------------------------------------------------------------
+// Read-only access to the whole Drive (Study library + audio by file id)
+// ---------------------------------------------------------------------------
+
+// True when the last sign-in granted drive.readonly (older sign-ins only had drive.file).
+export function hasReadAccess(): boolean {
+  return (localStorage.getItem(GRANTED) || "").includes(SCOPE_READ);
+}
+
+export function driveConnected(): boolean {
+  return googleDrive.isConnected();
+}
+
+export async function driveConnect(): Promise<void> {
+  await googleDrive.connect();
+}
+
+export async function driveToken(): Promise<string> {
+  return getAccessToken();
+}
+
+export type DriveFileMeta = { id: string; name: string; modifiedTime: string; size?: string };
+
+// Newest file with this exact name anywhere in My Drive (e.g. "library.json.gz").
+export async function driveFindByName(name: string): Promise<DriveFileMeta | null> {
+  const q = encodeURIComponent(`name='${esc(name)}' and trashed=false`);
+  const r = await authFetch(
+    `${API}/files?q=${q}&fields=files(id,name,modifiedTime,size)&orderBy=modifiedTime desc&pageSize=5&spaces=drive`,
+  );
+  const j = await r.json();
+  return j.files?.[0] || null;
+}
+
+// Download a file by id with progress; no overall timeout (audio is 100+ MB),
+// but a 60 s stall aborts it.
+export async function driveDownload(
+  id: string,
+  onProgress?: (done: number, total: number) => void,
+  signal?: AbortSignal,
+): Promise<Blob> {
+  const token = await getAccessToken();
+  const ctrl = new AbortController();
+  signal?.addEventListener("abort", () => ctrl.abort());
+  let stall = setTimeout(() => ctrl.abort(), 60000);
+  const res = await fetch(`${API}/files/${id}?alt=media`, {
+    headers: { Authorization: `Bearer ${token}` },
+    signal: ctrl.signal,
+  });
+  if (!res.ok) {
+    clearTimeout(stall);
+    if (res.status === 401) localStorage.removeItem(TOK);
+    throw new Error(
+      res.status === 404 || res.status === 403
+        ? "Drive file not reachable — reconnect Drive to allow reading"
+        : `Drive error ${res.status}`,
+    );
+  }
+  const total = Number(res.headers.get("content-length")) || 0;
+  const reader = res.body?.getReader();
+  if (!reader) {
+    clearTimeout(stall);
+    return res.blob();
+  }
+  const parts: BlobPart[] = [];
+  let done = 0;
+  try {
+    for (;;) {
+      const { value, done: end } = await reader.read();
+      if (end) break;
+      clearTimeout(stall);
+      stall = setTimeout(() => ctrl.abort(), 60000);
+      parts.push(value);
+      done += value.byteLength;
+      onProgress?.(done, total);
+    }
+  } finally {
+    clearTimeout(stall);
+  }
+  return new Blob(parts, { type: res.headers.get("content-type") || "application/octet-stream" });
+}
 
 export function registerGoogleDrive(): void {
   registerProvider(googleDrive);

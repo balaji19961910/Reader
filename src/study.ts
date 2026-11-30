@@ -1,0 +1,2318 @@
+// ---------------------------------------------------------------------------
+// Study library — chapters, notes, pages and audio from the whatnext vault.
+//
+// Notes and pages come from the vault's git repository (vault.ts); the
+// audio index is .learn/media.json in the same repository, written by
+// whatnext/tools/reader-library/build_library.py: per chapter its audio files
+// (Drive file ids, voice, version, chapter marks mapped to subtopic IDs such as
+// pol2-06). Old way, still read when no repository is set up: one Drive file,
+// "Study Library/library.json.gz", that holds notes, pages and chapters.
+//
+// Audio plays only from local files. A small rule set decides what to keep:
+// the preferred voice only, the current chapter plus the next few, a size cap,
+// and finished files are removed after some days. On Android the files, the
+// player and the Android Auto browse tree are native (see StudyService.kt);
+// elsewhere the files live in IndexedDB and an <audio> element plays them.
+// ---------------------------------------------------------------------------
+
+import { get, set, del, keys } from "idb-keyval";
+import { gunzipSync, strFromU8 } from "fflate";
+import { marked } from "marked";
+import { openDiagram, prepareMermaid } from "./mermaidView";
+import { runQuery } from "./dataview";
+import { allSchedules, grade, isNew, mergeSchedules, next as nextSched, parseCards, queue as cardQueue, schedOf, type Card, type Grade } from "./flashcards";
+import { bigText, forgetVault, loadVault, putProgressFile, setVaultConf, syncVault, vaultConf, type VaultConfig, type VaultData } from "./vault";
+import { counts as planCounts, dayStart, parseHolidays, parsePlan, today as planToday, type Holiday, type Plan as StudyPlan, type PlanItem } from "./plan";
+import { LOCAL_LANGS, remoteInfo, runLocal, runRemote, warmPython, type Drivers, type Remote, type RunResult } from "./runner";
+import { destroyEditor, editorCode, hasEditor, mountEditor, setEditorCode } from "./practiceEditor";
+import { DIFF_CLASS, LANG_EXT, LANG_NAME, problemsByNote, problemsFrom, show as showValue, signatureText, type Problem } from "./practice";
+import { cleanDevice, deviceName, fingerprint, localTicks, mergeTicks, parseProgress, renderProgress, setDeviceName, setTick, type ProgressData } from "./progress";
+import {
+  driveConnect,
+  driveConnected,
+  driveDownload,
+  driveFindByName,
+  driveToken,
+  hasReadAccess,
+} from "./gdrive";
+
+// ---- library types (as written by build_library.py) ----------------------
+export interface Mark {
+  t: number;
+  title: string;
+  id?: string;
+}
+export interface Track {
+  id: string;
+  name: string;
+  voice: string;
+  version: string | null;
+  code: number;
+  kind: string;
+  size: number;
+  duration: number;
+  marks: Mark[];
+  mime: string;
+}
+export interface Chapter {
+  key: string;
+  folder: string | null;
+  subject: string;
+  title: string;
+  note: string | null;
+  heading: string | null;
+  idPrefix: string | null;
+  pages: string[];
+  order: number;
+  tracks: Track[];
+}
+export interface Note {
+  path: string;
+  area: string;
+  title: string;
+  text: string;
+  mtime: number;
+}
+export interface Page {
+  path: string;
+  area: string;
+  title: string;
+  html: string;
+  sha?: string; // with big: the page is read from storage when opened
+  big?: boolean;
+}
+export interface Library {
+  version: number;
+  built: number;
+  chapters: Chapter[];
+  notes: Note[];
+  pages: Page[];
+}
+
+// ---- persisted state ------------------------------------------------------
+interface StudySettings {
+  voice: string; // preferred voice ("" = first in each chapter)
+  keepAhead: number; // chapters after the current one to keep downloaded
+  capMB: number; // auto downloads stop / old files go above this
+  evictDays: number; // finished (or untouched) files are removed after this
+  wifiOnly: boolean;
+  autoDownload: boolean;
+  rate: number;
+}
+interface StudyState {
+  upNext: string[]; // chapter keys, in order
+  current: string | null; // chapter key last played
+  track: string | null; // track id last played
+}
+export interface Pos {
+  t: number;
+  dur: number;
+  updated: number;
+  finished?: number; // when it reached the end
+}
+interface DlEntry {
+  size: number;
+  at: number;
+  manual: boolean;
+  lastPlayed: number;
+}
+
+const LIB_KEY = "study:library";
+const LIB_META = "study:libmeta";
+const BLOB = "studyBlob:";
+const DEFAULTS: StudySettings = {
+  voice: "Ava",
+  keepAhead: 2,
+  capMB: 2048,
+  evictDays: 7,
+  wifiOnly: true,
+  autoDownload: true,
+  rate: 1,
+};
+
+function loadJSON<T>(k: string, d: T): T {
+  try {
+    const raw = localStorage.getItem(k);
+    if (raw) return { ...d, ...JSON.parse(raw) };
+  } catch {
+    /* ignore */
+  }
+  return { ...d };
+}
+const saveJSON = (k: string, v: unknown) => {
+  try {
+    localStorage.setItem(k, JSON.stringify(v));
+  } catch {
+    /* ignore */
+  }
+};
+
+let cfg: StudySettings = loadJSON("study:settings", DEFAULTS);
+let st: StudyState = loadJSON<StudyState>("study:state", { upNext: [], current: null, track: null });
+let positions: Record<string, Pos> = loadJSON("study:pos", {});
+let downloads: Record<string, DlEntry> = loadJSON("study:dl", {});
+const saveCfg = () => saveJSON("study:settings", cfg);
+const saveSt = () => saveJSON("study:state", st);
+const savePos = () => saveJSON("study:pos", positions);
+const saveDl = () => saveJSON("study:dl", downloads);
+
+let lib: Library | null = null;
+const trackIndex = new Map<string, { track: Track; chapter: Chapter }>();
+
+// ---- native bridge (Android) ---------------------------------------------
+const N = (): any => (window as any).ReaderNative;
+const isNative = (): boolean => {
+  try {
+    return !!N()?.studyAvailable?.();
+  } catch {
+    return false;
+  }
+};
+
+// ---------------------------------------------------------------------------
+// Rules: which files to keep (pure — exported for tests)
+// ---------------------------------------------------------------------------
+
+// The track to play for a chapter: preferred voice, newest best edition
+// (tracks arrive sorted best-first from build_library.py).
+export function pickTrack(ch: Chapter, voice: string): Track | null {
+  return ch.tracks.find((t) => t.voice === voice) || ch.tracks[0] || null;
+}
+
+// Chapters to keep ready: the current one, then the Up next list, then the
+// following chapters in library order — `ahead` of them after the current one.
+export function wantedChapters(
+  chapters: Chapter[],
+  current: string | null,
+  upNext: string[],
+  ahead: number,
+): Chapter[] {
+  const byKey = new Map(chapters.map((c) => [c.key, c]));
+  const out: Chapter[] = [];
+  const add = (c?: Chapter) => {
+    if (c && c.tracks.length && !out.includes(c)) out.push(c);
+  };
+  add(current ? byKey.get(current) : undefined);
+  for (const k of upNext) if (out.length <= ahead) add(byKey.get(k));
+  const sorted = [...chapters].sort((a, b) => a.order - b.order);
+  let i = current ? sorted.findIndex((c) => c.key === current) : -1;
+  while (out.length <= ahead && ++i < sorted.length) add(sorted[i]);
+  return out;
+}
+
+export interface Plan {
+  download: Track[];
+  remove: string[];
+}
+
+export function planDownloads(
+  library: Library,
+  s: StudySettings,
+  state: StudyState,
+  pos: Record<string, Pos>,
+  have: Record<string, DlEntry>,
+  now: number,
+): Plan {
+  const day = 86400000;
+  const wanted: Track[] = [];
+  for (const c of wantedChapters(library.chapters, state.current, state.upNext, s.keepAhead)) {
+    const t = pickTrack(c, s.voice);
+    if (t && !pos[t.id]?.finished) wanted.push(t);
+  }
+  const wantedIds = new Set(wanted.map((t) => t.id));
+  const remove: string[] = [];
+  const old = (ts: number) => now - ts > s.evictDays * day;
+  for (const [id, d] of Object.entries(have)) {
+    if (wantedIds.has(id)) continue;
+    const p = pos[id];
+    const finishedOld = !!p?.finished && old(p.finished);
+    const untouchedOld = !d.manual && old(Math.max(d.lastPlayed, d.at));
+    if (finishedOld || untouchedOld) remove.push(id);
+  }
+  // size cap: oldest-played automatic downloads go first
+  const cap = s.capMB * 1e6;
+  let total = Object.entries(have)
+    .filter(([id]) => !remove.includes(id))
+    .reduce((n, [, d]) => n + d.size, 0);
+  const lru = Object.entries(have)
+    .filter(([id, d]) => !d.manual && !wantedIds.has(id) && !remove.includes(id))
+    .sort((a, b) => Math.max(a[1].lastPlayed, a[1].at) - Math.max(b[1].lastPlayed, b[1].at));
+  for (const [id, d] of lru) {
+    if (total <= cap) break;
+    remove.push(id);
+    total -= d.size;
+  }
+  const download: Track[] = [];
+  for (const t of wanted) {
+    if (have[t.id]) continue;
+    if (total + t.size > cap) break;
+    download.push(t);
+    total += t.size;
+  }
+  return { download, remove };
+}
+
+// ---------------------------------------------------------------------------
+// Storage backends: native files (Android) or IndexedDB blobs
+// ---------------------------------------------------------------------------
+
+const inflight = new Map<string, { done: number; total: number; abort?: AbortController }>();
+const dlWaiters = new Map<string, { ok: () => void; err: (e: Error) => void }[]>();
+
+function dlFinished(id: string, error?: string) {
+  inflight.delete(id);
+  for (const w of dlWaiters.get(id) || []) error ? w.err(new Error(error)) : w.ok();
+  dlWaiters.delete(id);
+  rerender();
+}
+
+// Android → progress events from the native downloader.
+window.addEventListener("study-dl", (e) => {
+  let d: any;
+  try {
+    d = JSON.parse((e as CustomEvent).detail);
+  } catch {
+    return;
+  }
+  if (d.state === "progress") {
+    inflight.set(d.id, { done: d.done, total: d.total });
+    paintProgress(d.id);
+  } else if (d.state === "done") {
+    const info = trackIndex.get(d.id);
+    downloads[d.id] = {
+      size: d.total || info?.track.size || 0,
+      at: Date.now(),
+      manual: downloads[d.id]?.manual ?? false,
+      lastPlayed: 0,
+    };
+    saveDl();
+    dlFinished(d.id);
+    pushCatalog();
+  } else if (d.state === "error") {
+    dlFinished(d.id, d.error || "download failed");
+  }
+});
+
+async function download(t: Track, manual: boolean): Promise<void> {
+  if (downloads[t.id]) {
+    if (manual && !downloads[t.id].manual) {
+      downloads[t.id].manual = true;
+      saveDl();
+    }
+    return;
+  }
+  const wait = new Promise<void>((ok, err) => {
+    dlWaiters.set(t.id, [...(dlWaiters.get(t.id) || []), { ok, err }]);
+  });
+  if (inflight.has(t.id)) return wait;
+  const token = await driveToken();
+  if (isNative()) {
+    inflight.set(t.id, { done: 0, total: t.size });
+    pendingManual.set(t.id, manual);
+    N().studyDownload(t.id, token, t.name);
+    rerender();
+    return wait.then(() => {
+      if (pendingManual.get(t.id) && downloads[t.id]) {
+        downloads[t.id].manual = true;
+        saveDl();
+      }
+      pendingManual.delete(t.id);
+    });
+  }
+  const abort = new AbortController();
+  inflight.set(t.id, { done: 0, total: t.size, abort });
+  rerender();
+  try {
+    const blob = await driveDownload(
+      t.id,
+      (done, total) => {
+        inflight.set(t.id, { done, total: total || t.size, abort });
+        paintProgress(t.id);
+      },
+      abort.signal,
+    );
+    await set(BLOB + t.id, blob);
+    downloads[t.id] = { size: blob.size, at: Date.now(), manual, lastPlayed: 0 };
+    saveDl();
+    dlFinished(t.id);
+  } catch (e: any) {
+    dlFinished(t.id, e?.message || String(e));
+  }
+  return wait;
+}
+const pendingManual = new Map<string, boolean>();
+
+async function removeDownload(id: string) {
+  inflight.get(id)?.abort?.abort();
+  if (isNative()) N().studyDelete(id);
+  else await del(BLOB + id);
+  delete downloads[id];
+  saveDl();
+  pushCatalog();
+}
+
+// Reconcile the registry with what is really on disk (files may vanish).
+async function reconcileDownloads() {
+  let present: Set<string>;
+  if (isNative()) {
+    try {
+      present = new Set((JSON.parse(N().studyFiles() || "[]") as { id: string }[]).map((f) => f.id));
+    } catch {
+      return;
+    }
+  } else {
+    present = new Set(
+      ((await keys()) as string[])
+        .filter((k) => typeof k === "string" && k.startsWith(BLOB))
+        .map((k) => k.slice(BLOB.length)),
+    );
+  }
+  let changed = false;
+  for (const id of Object.keys(downloads))
+    if (!present.has(id)) {
+      delete downloads[id];
+      changed = true;
+    }
+  for (const id of present)
+    if (!downloads[id]) {
+      downloads[id] = { size: trackIndex.get(id)?.track.size || 0, at: Date.now(), manual: false, lastPlayed: 0 };
+      changed = true;
+    }
+  if (changed) saveDl();
+}
+
+function onWifi(): boolean {
+  try {
+    if (isNative()) return !!N().studyOnWifi();
+  } catch {
+    /* ignore */
+  }
+  const c = (navigator as any).connection;
+  return !c?.type || c.type === "wifi" || c.type === "ethernet";
+}
+
+let rulesRunning = false;
+export async function runRules(manualRun = false): Promise<string> {
+  if (!lib || rulesRunning) return "";
+  rulesRunning = true;
+  try {
+    await reconcileDownloads();
+    const plan = planDownloads(lib, cfg, st, positions, downloads, Date.now());
+    for (const id of plan.remove) await removeDownload(id);
+    let note = plan.remove.length ? `Removed ${plan.remove.length} old file(s). ` : "";
+    if (!cfg.autoDownload && !manualRun) return note;
+    if (!plan.download.length) return note + "Everything needed is downloaded.";
+    if (cfg.wifiOnly && !onWifi()) return note + "Waiting for Wi-Fi to download.";
+    if (!driveConnected() || !hasReadAccess()) return note + (lib && !driveConnected() ? "" : "Connect Drive to download.");
+    note += `Downloading ${plan.download.length} file(s)…`;
+    void (async () => {
+      for (const t of plan.download) {
+        try {
+          await download(t, false);
+        } catch {
+          /* shown on the row */
+        }
+      }
+      pushCatalog();
+    })();
+    return note;
+  } finally {
+    rulesRunning = false;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Library load / refresh
+// ---------------------------------------------------------------------------
+
+function indexLibrary(l: Library) {
+  lib = l;
+  trackIndex.clear();
+  for (const c of l.chapters) for (const t of c.tracks) trackIndex.set(t.id, { track: t, chapter: c });
+  noteByStem.clear();
+  for (const n of l.notes) {
+    const stem = n.path.split("/").pop()!.replace(/\.md$/, "");
+    noteByStem.set(stem.toLowerCase(), n);
+  }
+  pageByStem.clear();
+  for (const p of l.pages) {
+    const file = p.path.split("/").pop()!;
+    pageByStem.set(file.toLowerCase(), p);
+    pageByStem.set(file.replace(/\.html$/, "").toLowerCase(), p);
+  }
+  renderedNotes.clear();
+  indexPlans(l);
+  const tp = vaultCfg?.practice?.topics;
+  problemsNote = tp ? problemsByNote(problems, l.notes.map((n) => n.path), tp.folderPattern, tp.notes) : new Map();
+  cards = l.notes.flatMap((n) => parseCards(n.path, n.text));
+  cardsByNote.clear();
+  for (const c of cards) (cardsByNote.get(c.note) || cardsByNote.set(c.note, []).get(c.note)!).push(c);
+}
+let cards: Card[] = [];
+const cardsByNote = new Map<string, Card[]>();
+
+// ---- practice problems (practice.ts) ---------------------------------------------------
+let problems: Problem[] = [];
+let problemsNote = new Map<string, Problem[]>();
+let problemOpen: Problem | null = null;
+let drivers: Drivers = {};
+type RunLang = "python" | "javascript" | "java" | "rust";
+const RUN_LANGS: RunLang[] = ["python", "javascript", "java", "rust"];
+let runLang: RunLang = (localStorage.getItem("practice:lang") as RunLang) || "python";
+let running = false;
+const remoteConf = (): Remote | null => {
+  try {
+    const r = JSON.parse(localStorage.getItem("practice:remote") || "null");
+    return r?.url && r?.token ? r : null;
+  } catch {
+    return null;
+  }
+};
+const runLimit = () => Number(localStorage.getItem("practice:limit") || 10) * 1000;
+const draftKey = (id: string, lang: string) => `practice:draft:${id}:${lang}`;
+function stubCode(p: Problem, lang: RunLang): string {
+  const fn = p.fn;
+  if (!fn) return "";
+  const names = (fn.params || []).map((x) => x.name);
+  if (lang === "python") return `class Solution:\n    def ${fn.name}(self, ${names.join(", ")}):\n        pass\n`;
+  if (lang === "javascript") return `function ${fn.name}(${names.join(", ")}) {\n\n}\n`;
+  if (lang === "java") return `class Solution {\n    public ${signatureText(fn).replace(/^(\S+) /, "$1 ")} {\n\n    }\n}\n`;
+  return "";
+}
+function startCode(p: Problem, lang: RunLang): string {
+  return localStorage.getItem(draftKey(p.id, lang)) ?? p.code[lang] ?? p.starter[lang] ?? stubCode(p, lang);
+}
+
+// ---- plan + progress (plan.ts, progress.ts) -----------------------------------------
+let vaultCfg: VaultConfig | null = null;
+let plans: StudyPlan[] = [];
+let holidays: Holiday[] = [];
+const planItems = new Map<string, { item: PlanItem; label: string }>();
+const DEFAULT_PLAN_NOTES = ["UPSC/zz Guide/Plan and Method/Reading Plan.md", "UPSC/zz Guide/Plan and Method/Study Plan.md"];
+const progressFolder = () => vaultCfg?.progress?.folder || "Progress";
+const itemDone = (i: PlanItem) => i.checked || !!localTicks()[i.key]?.done;
+
+function indexPlans(l: Library) {
+  plans = [];
+  planItems.clear();
+  const paths = vaultCfg?.plan?.notes || DEFAULT_PLAN_NOTES;
+  for (const path of paths) {
+    const n = l.notes.find((x) => x.path === path);
+    if (!n) continue;
+    const pl = parsePlan(path, n.text);
+    plans.push(pl);
+    for (const b of pl.blocks)
+      for (const sc of b.sections)
+        for (const it of sc.items) planItems.set(it.key, { item: it, label: `${it.text} — ${sc.title || b.title} (${pl.title})` });
+  }
+  const hp = vaultCfg?.plan?.holidays || "UPSC/zz Guide/Plan and Method/Holidays.md";
+  holidays = parseHolidays(l.notes.find((x) => x.path === hp)?.text || "");
+}
+
+/** Every device's progress file in the synced vault → merged into this device (newest wins per key). */
+function mergeProgressFiles(v: VaultData, vc: VaultConfig) {
+  const folder = (vc.progress?.folder || "Progress") + "/";
+  let pos = 0;
+  for (const [path, f] of Object.entries(v.files)) {
+    if (!path.startsWith(folder)) continue;
+    const d = parseProgress(f.text);
+    if (!d) continue;
+    mergeTicks(d.plan);
+    mergeSchedules(d.cards);
+    for (const [id, p] of Object.entries(d.audio))
+      if (p && typeof p.updated === "number" && (!positions[id] || p.updated > positions[id].updated)) {
+        positions[id] = { t: p.t, dur: p.dur, updated: p.updated, ...(p.finished ? { finished: p.finished } : {}) };
+        pos++;
+      }
+  }
+  if (pos) savePos();
+}
+
+// Saving: only when the user turned it on (needs a token that may write). A burst of changes is one commit.
+const PROG_WRITE = "progress:write";
+const PROG_LAST = "progress:last"; // fingerprint of the last saved data
+const PROG_AT = "progress:savedAt";
+let progDirty = false;
+let progTimer = 0;
+let progSaving: Promise<string> | null = null;
+let progStatus = "";
+const progressOn = () => localStorage.getItem(PROG_WRITE) === "1" && !!vaultConf();
+function markProgress(soonMs = 10 * 60000) {
+  progDirty = true;
+  if (!progressOn()) return;
+  if (!progTimer || soonMs < 10 * 60000) {
+    clearTimeout(progTimer);
+    progTimer = window.setTimeout(() => void saveProgress(), soonMs);
+  }
+}
+function progressData(): ProgressData {
+  const audio: ProgressData["audio"] = {};
+  for (const [id, p] of Object.entries(positions)) if (trackIndex.has(id)) audio[id] = { t: Math.round(p.t), dur: Math.round(p.dur), updated: p.updated, ...(p.finished ? { finished: p.finished } : {}) };
+  return { v: 1, device: cleanDevice(deviceName()), updated: Date.now(), plan: { ...localTicks() }, audio, cards: allSchedules() };
+}
+export function saveProgress(force = false): Promise<string> {
+  if (!progSaving) progSaving = doSaveProgress(force).finally(() => (progSaving = null));
+  return progSaving;
+}
+async function doSaveProgress(force: boolean): Promise<string> {
+  clearTimeout(progTimer);
+  progTimer = 0;
+  if (!progressOn()) return "Saving progress to git is off (⚙).";
+  if (!lib) return "";
+  const d = progressData();
+  const fp = fingerprint(d);
+  if (!force && fp === localStorage.getItem(PROG_LAST)) {
+    progDirty = false;
+    return "Progress already saved.";
+  }
+  const path = `${progressFolder()}/${d.device}.md`;
+  const text = renderProgress(d, {
+    tick: (k) => planItems.get(k)?.label || null,
+    track: (id) => {
+      const x = trackIndex.get(id);
+      return x ? `${x.chapter.title} · ${x.track.voice}${x.track.version ? " " + x.track.version : ""} · ${x.track.kind}` : null;
+    },
+  });
+  try {
+    await putProgressFile(progressFolder(), path, text, `Progress: ${d.device}`);
+    localStorage.setItem(PROG_LAST, fp);
+    localStorage.setItem(PROG_AT, String(Date.now()));
+    progDirty = false;
+    progStatus = "";
+    return `Progress saved to ${path}.`;
+  } catch (e: any) {
+    progStatus = e?.message || String(e);
+    return progStatus;
+  }
+}
+function progressLine(): string {
+  if (!vaultConf()) return "Progress is kept on this device. Set up the vault repository (⚙) to share it.";
+  if (!progressOn()) return "Progress is kept on this device. Turn on “Save progress to git” in ⚙ to share it with your other devices and Obsidian.";
+  if (progStatus) return progStatus;
+  const at = Number(localStorage.getItem(PROG_AT) || 0);
+  const name = `${progressFolder()}/${cleanDevice(deviceName())}.md`;
+  return at ? `Saved to ${name} ${new Date(at).toLocaleString()}${progDirty ? " · changes waiting" : ""}.` : `Will be saved to ${name}.`;
+}
+const noteByStem = new Map<string, Note>();
+const pageByStem = new Map<string, Page>();
+
+function parseLibrary(bytes: Uint8Array): Library {
+  const raw = bytes[0] === 0x1f && bytes[1] === 0x8b ? gunzipSync(bytes) : bytes;
+  const l = JSON.parse(strFromU8(raw)) as Library;
+  if (!l || !Array.isArray(l.chapters) || !Array.isArray(l.notes)) throw new Error("Not a study library file");
+  return l;
+}
+
+/** Notes, pages and chapters from the synced vault (git) + its media index. */
+function libraryFromVault(v: VaultData): Library {
+  const cfgText = v.files[".learn/config.json"]?.text;
+  const vc = JSON.parse(cfgText || "{}") as VaultConfig;
+  vaultCfg = vc;
+  mergeProgressFiles(v, vc);
+  problems = vc.practice?.folder ? problemsFrom(v.files, vc.practice.folder) : [];
+  drivers = {};
+  for (const path of vc.practice?.runners || []) {
+    const name = path.split("/").pop() as keyof Drivers;
+    if (v.files[path]) drivers[name] = v.files[path].text;
+  }
+  const media = JSON.parse(v.files[vc.media?.index || ".learn/media.json"]?.text || "{}");
+  const areaOf = (p: string) => vc.areas?.find((a) => p.startsWith(a.folder + "/"))?.id || "";
+  const notes: Note[] = [];
+  const pages: Page[] = [];
+  for (const [path, f] of Object.entries(v.files)) {
+    const area = areaOf(path);
+    if (!area) continue;
+    const stem = path.split("/").pop()!.replace(/\.[^.]+$/, "");
+    if (path.endsWith(".md"))
+      notes.push({ path, area, title: f.text.match(/^# (.+)$/m)?.[1].trim() || stem, text: f.text, mtime: 0 });
+    else if (path.endsWith(".html")) pages.push({ path, area, title: stem, html: f.text, sha: f.sha, big: f.big });
+  }
+  notes.sort((a, b) => a.path.localeCompare(b.path));
+  pages.sort((a, b) => a.path.localeCompare(b.path));
+  return {
+    version: 2,
+    built: Math.round(v.synced / 1000),
+    chapters: Array.isArray(media.chapters) ? media.chapters : [],
+    notes,
+    pages,
+  };
+}
+
+async function loadCachedLibrary(): Promise<boolean> {
+  if (vaultConf()) {
+    const t0 = performance.now();
+    const v = await loadVault();
+    if (v) {
+      const t1 = performance.now();
+      const l = libraryFromVault(v);
+      const t2 = performance.now();
+      indexLibrary(l);
+      (window as any).__timing = { readMs: Math.round(t1 - t0), buildMs: Math.round(t2 - t1), indexMs: Math.round(performance.now() - t2) };
+      return true;
+    }
+  }
+  const l = await get<Library>(LIB_KEY);
+  if (l) indexLibrary(l);
+  return !!l;
+}
+
+async function storeLibrary(l: Library, meta: unknown) {
+  indexLibrary(l);
+  await set(LIB_KEY, l);
+  await set(LIB_META, meta);
+}
+
+let syncing: Promise<string> | null = null;
+// Bring the library up to date: from git when a repository is set up, else from Drive.
+export function refreshLibrary(force = false): Promise<string> {
+  if (!syncing) syncing = doRefresh(force).finally(() => (syncing = null));
+  return syncing;
+}
+
+async function doRefresh(force: boolean): Promise<string> {
+  if (vaultConf()) {
+    const r = await syncVault((done, total) => {
+      if (total > 3 && (done === 0 || done % 10 === 0 || done === total)) {
+        statusLine = `Syncing notes from git… ${done}/${total}`;
+        if (stack.includes("home")) renderHome();
+      }
+    });
+    if (r.upToDate && lib && !force) return `Notes up to date (${r.data.commit.slice(0, 7)}).`;
+    const l = libraryFromVault(r.data);
+    indexLibrary(l);
+    pushCatalog();
+    if (progressOn()) void saveProgress().then(() => stack.includes("home") && tab === "plan" && renderHome());
+    return r.upToDate
+      ? `Notes up to date (${r.data.commit.slice(0, 7)}).`
+      : `Synced ${r.changed} file${r.changed === 1 ? "" : "s"} from git (${r.data.commit.slice(0, 7)})${r.removed ? `, ${r.removed} removed` : ""} · ${l.chapters.length} chapters, ${l.notes.length} notes.`;
+  }
+  if (!driveConnected())
+    return lib ? "Drive not connected — showing the saved library." : "Set up the vault repository (⚙) to load your notes.";
+  if (!hasReadAccess())
+    return "Reconnect Google Drive once (⚙) so Reader may read the Study library and audio.";
+  const meta = await driveFindByName("library.json.gz");
+  if (!meta) return "No vault repository set up and no Study Library/library.json.gz in Drive (⚙).";
+  const old = await get<{ modifiedTime?: string }>(LIB_META);
+  if (!force && lib && old?.modifiedTime === meta.modifiedTime) return "Library is up to date.";
+  const blob = await driveDownload(meta.id);
+  const l = parseLibrary(new Uint8Array(await blob.arrayBuffer()));
+  await storeLibrary(l, meta);
+  pushCatalog();
+  return `Library updated (${l.chapters.length} chapters, ${l.notes.length} notes).`;
+}
+
+async function loadLibraryFile(f: File) {
+  const l = parseLibrary(new Uint8Array(await f.arrayBuffer()));
+  await storeLibrary(l, { modifiedTime: "file:" + f.name + ":" + f.lastModified });
+  pushCatalog();
+}
+
+// ---------------------------------------------------------------------------
+// Positions
+// ---------------------------------------------------------------------------
+
+function mergeNativePositions() {
+  if (!isNative()) return;
+  try {
+    const nat = JSON.parse(N().studyPositions() || "{}") as Record<string, Pos>;
+    for (const [id, p] of Object.entries(nat))
+      if (!positions[id] || p.updated > positions[id].updated) positions[id] = { ...positions[id], ...p };
+    savePos();
+  } catch {
+    /* ignore */
+  }
+}
+
+function setPos(id: string, t: number, dur: number) {
+  const p = positions[id] || { t: 0, dur, updated: 0 };
+  p.t = t;
+  p.dur = dur || p.dur;
+  p.updated = Date.now();
+  if (p.dur && t >= p.dur - 15) p.finished = p.finished || Date.now();
+  positions[id] = p;
+  if (downloads[id]) downloads[id].lastPlayed = Date.now();
+  markProgress();
+}
+
+function progressOf(t: Track | null): number {
+  if (!t) return 0;
+  const p = positions[t.id];
+  if (!p) return 0;
+  if (p.finished) return 1;
+  return Math.min(1, p.t / (p.dur || t.duration || 1));
+}
+
+// ---------------------------------------------------------------------------
+// Player (native on Android, <audio> elsewhere)
+// ---------------------------------------------------------------------------
+
+interface NowPlaying {
+  track: Track;
+  chapter: Chapter;
+  pos: number;
+  dur: number;
+  playing: boolean;
+}
+let now: NowPlaying | null = null;
+let audio: HTMLAudioElement | null = null;
+let blobUrl = "";
+let lastSave = 0;
+
+function markAt(t: Track, pos: number): number {
+  let i = -1;
+  for (let k = 0; k < t.marks.length; k++) if (t.marks[k].t <= pos + 0.5) i = k;
+  return i;
+}
+
+function trackSubtitle(c: Chapter, t: Track): string {
+  return `${c.title} · ${t.voice}${t.version ? " " + t.version : ""} · ${t.kind}`;
+}
+
+async function play(t: Track, c: Chapter, start?: number) {
+  window.dispatchEvent(new CustomEvent("study-play")); // main.ts stops book audio / TTS
+  st.current = c.key;
+  st.track = t.id;
+  st.upNext = st.upNext.filter((k) => k !== c.key);
+  saveSt();
+  const p = positions[t.id];
+  const from = start ?? (p && !p.finished ? p.t : 0);
+  if (!downloads[t.id]) {
+    toast("Downloading first…");
+    await download(t, true);
+  }
+  downloads[t.id].lastPlayed = Date.now();
+  saveDl();
+  now = { track: t, chapter: c, pos: from, dur: t.duration, playing: true };
+  if (isNative()) {
+    N().studyPlay(
+      JSON.stringify({
+        id: t.id,
+        title: c.title,
+        subtitle: trackSubtitle(c, t),
+        subject: c.subject,
+        marks: t.marks,
+        duration: t.duration,
+        start: from,
+        rate: cfg.rate,
+      }),
+    );
+  } else {
+    const blob = await get<Blob>(BLOB + t.id);
+    if (!blob) throw new Error("file missing");
+    if (!audio) {
+      audio = new Audio();
+      audio.addEventListener("timeupdate", onAudioTick);
+      audio.addEventListener("play", onAudioTick);
+      audio.addEventListener("pause", onAudioTick);
+      audio.addEventListener("ended", onAudioTick);
+      setupWebMediaSession();
+    }
+    if (blobUrl) URL.revokeObjectURL(blobUrl);
+    blobUrl = URL.createObjectURL(blob.type ? blob : new Blob([blob], { type: t.mime }));
+    audio.src = blobUrl;
+    audio.playbackRate = cfg.rate;
+    audio.currentTime = from;
+    await audio.play().catch(() => (now!.playing = false));
+  }
+  pushCatalog();
+  paintPlayer();
+  void runRules();
+}
+
+function onAudioTick() {
+  if (!audio || !now) return;
+  now.pos = audio.currentTime;
+  now.dur = audio.duration || now.track.duration;
+  now.playing = !audio.paused && !audio.ended;
+  tick();
+}
+
+// Android → native player state, every second and on changes.
+window.addEventListener("study-state", (e) => {
+  let d: any;
+  try {
+    d = JSON.parse((e as CustomEvent).detail);
+  } catch {
+    return;
+  }
+  const info = trackIndex.get(d.id);
+  if (!info) return;
+  if (!now || now.track.id !== d.id) now = { track: info.track, chapter: info.chapter, pos: 0, dur: 0, playing: false };
+  now.pos = d.pos;
+  now.dur = d.dur || info.track.duration;
+  now.playing = !!d.playing;
+  if (d.rate) cfg.rate = d.rate;
+  if (st.track !== d.id) {
+    st.track = d.id;
+    st.current = info.chapter.key;
+    saveSt();
+  }
+  tick();
+});
+
+function tick() {
+  if (!now) return;
+  setPos(now.track.id, now.pos, now.dur);
+  const ts = Date.now();
+  if (ts - lastSave > 5000 || !now.playing) {
+    lastSave = ts;
+    savePos();
+    saveDl();
+  }
+  if (positions[now.track.id]?.finished && !now.playing) void runRules();
+  paintPlayer();
+  followAudio();
+  updateWebMetadata();
+}
+
+function cmd(c: "toggle" | "seek" | "skip" | "rate" | "stop", arg = 0) {
+  if (!now) return;
+  if (isNative()) {
+    N().studyCommand(c, String(arg));
+    return;
+  }
+  if (!audio) return;
+  if (c === "toggle") audio.paused ? void audio.play() : audio.pause();
+  else if (c === "seek") audio.currentTime = arg;
+  else if (c === "skip") audio.currentTime = Math.max(0, audio.currentTime + arg);
+  else if (c === "rate") audio.playbackRate = arg;
+  else if (c === "stop") {
+    audio.pause();
+    now = null;
+    paintPlayer();
+  }
+}
+
+function setupWebMediaSession() {
+  if (!("mediaSession" in navigator)) return;
+  const ms = navigator.mediaSession;
+  const h = (a: MediaSessionAction, fn: () => void) => {
+    try {
+      ms.setActionHandler(a, fn);
+    } catch {
+      /* unsupported */
+    }
+  };
+  h("play", () => cmd("toggle"));
+  h("pause", () => cmd("toggle"));
+  h("seekbackward", () => cmd("skip", -30));
+  h("seekforward", () => cmd("skip", 30));
+  h("previoustrack", () => jumpMark(-1));
+  h("nexttrack", () => jumpMark(1));
+}
+
+let lastMetaMark = -2;
+function updateWebMetadata() {
+  if (isNative() || !now || !("mediaSession" in navigator) || typeof MediaMetadata === "undefined") return;
+  const i = markAt(now.track, now.pos);
+  if (i === lastMetaMark) return;
+  lastMetaMark = i;
+  try {
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: i >= 0 ? now.track.marks[i].title : now.chapter.title,
+      artist: `${now.track.voice} · ${now.track.kind}`,
+      album: now.chapter.title,
+    });
+  } catch {
+    /* ignore */
+  }
+}
+
+function jumpMark(dir: number) {
+  if (!now) return;
+  const marks = now.track.marks;
+  const i = markAt(now.track, now.pos);
+  // "previous" within the first 3 s of a mark goes to the mark before it
+  const target = dir < 0 && i >= 0 && now.pos - marks[i].t < 3 ? i - 1 : dir < 0 ? i : i + 1;
+  if (target < 0) return cmd("seek", 0);
+  if (target < marks.length) cmd("seek", marks[target].t);
+}
+
+// ---------------------------------------------------------------------------
+// Android Auto catalog — what the car may browse (native keeps only the
+// tracks that are on the phone).
+// ---------------------------------------------------------------------------
+function pushCatalog() {
+  if (!isNative() || !lib) return;
+  const chapters = [...lib.chapters]
+    .sort((a, b) => a.order - b.order)
+    .map((c) => ({
+      key: c.key,
+      title: c.title,
+      subject: c.subject,
+      tracks: c.tracks
+        .filter((t) => downloads[t.id])
+        .map((t) => ({
+          id: t.id,
+          title: c.title,
+          subtitle: trackSubtitle(c, t),
+          subject: c.subject,
+          marks: t.marks,
+          duration: t.duration,
+        })),
+    }))
+    .filter((c) => c.tracks.length);
+  try {
+    N().studySaveCatalog(JSON.stringify({ chapters, recent: st.track, rate: cfg.rate }));
+  } catch {
+    /* ignore */
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Obsidian Markdown → HTML
+// ---------------------------------------------------------------------------
+
+const renderedNotes = new Map<string, string>();
+const esc = (s: string) =>
+  s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const norm = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/[*_`]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+function obsidianToMarkdown(src: string): string {
+  let s = src.replace(/^---\n[\s\S]*?\n---\n/, ""); // frontmatter
+  // keep fenced code blocks as they are (also inside callouts: "> ```mermaid"), so %%{init}%%,
+  // == and [[ ]] in diagrams and queries are not touched
+  const fences: string[] = [];
+  s = s.replace(/^((?:> ?)*)(```|~~~)[^\n]*\n[\s\S]*?^\1\2[ \t]*$/gm, (m) => {
+    fences.push(m);
+    return `\u0000F${fences.length - 1}\u0000`;
+  });
+  s = s.replace(/%%[\s\S]*?%%/g, ""); // comments
+  s = s.replace(/==([^=\n]+)==/g, "<mark>$1</mark>");
+  // embeds: images become a small label, notes become a link
+  s = s.replace(/!\[\[([^\]]+)\]\]/g, (_m, inner: string) => {
+    const target = inner.replace(/\\\|/g, "|").split("|")[0];
+    return /\.(png|jpe?g|gif|svg|webp|pdf)$/i.test(target)
+      ? `<span class="wl-embed">🖼 ${esc(target)}</span>`
+      : `[[${inner}]]`;
+  });
+  s = s.replace(/\[\[([^\]]+)\]\]/g, (_m, inner: string) => {
+    const [target, alias] = inner.replace(/\\\|/g, "|").split("|");
+    const [file, heading] = target.split("#");
+    const label = alias || (heading && !file ? heading : file + (heading ? " › " + heading : ""));
+    // an escaped pipe keeps table cells intact
+    return `<a class="wl" data-note="${esc(file.trim())}" data-h="${esc((heading || "").trim())}">${esc(label.trim())}</a>`;
+  });
+  s = s.replace(/\u0000F(\d+)\u0000/g, (_m, i) => fences[+i]);
+  return s;
+}
+
+function renderNote(n: Note): string {
+  const hit = renderedNotes.get(n.path);
+  if (hit) return hit;
+  const html = marked.parse(obsidianToMarkdown(n.text), { async: false, gfm: true }) as string;
+  renderedNotes.set(n.path, html);
+  return html;
+}
+
+// Callouts, heading ids and subtopic-ID anchors are added on the live DOM.
+function decorate(root: HTMLElement, path: string) {
+  for (const bq of root.querySelectorAll("blockquote")) {
+    const first = bq.firstElementChild;
+    const m = first?.textContent?.match(/^\[!(\w+)\][+-]?\s*(.*)/);
+    if (!first || !m) continue;
+    const box = document.createElement("div");
+    box.className = `callout callout-${m[1].toLowerCase()}`;
+    const title = document.createElement("div");
+    title.className = "callout-title";
+    title.textContent = m[2].split("\n")[0] || m[1];
+    // the first paragraph may carry body lines after the title line
+    const rest = first.innerHTML.replace(/^\[!\w+\][+-]?[^\n<]*(<br>|\n)?/, "");
+    box.append(title);
+    if (rest.trim()) {
+      const p = document.createElement("p");
+      p.innerHTML = rest;
+      box.append(p);
+    }
+    for (const el of [...bq.children].slice(1)) box.append(el);
+    bq.replaceWith(box);
+  }
+  for (const h of root.querySelectorAll<HTMLElement>("h1,h2,h3,h4,h5,h6")) h.dataset.h = norm(h.textContent || "");
+  for (const code of root.querySelectorAll("code")) {
+    const t = code.textContent || "";
+    if (!/^[a-z]+\d+-\d+$/.test(t)) continue;
+    const block = code.closest("p,li,div");
+    if (block?.textContent?.includes("🔖")) (block as HTMLElement).dataset.sid = t;
+  }
+  prepareMermaid(root);
+  for (const code of root.querySelectorAll<HTMLElement>("pre > code.language-dataview")) {
+    const box = document.createElement("div");
+    box.className = "dv";
+    try {
+      box.innerHTML = runQuery(code.textContent || "", lib?.notes || [], path, {
+        link: (l) => {
+          const stem = l.path.split("/").pop()!.replace(/\.md$/, "");
+          return `<a class="wl" data-note="${esc(l.path)}" data-h="${esc(l.subpath || "")}">${esc(l.display || (l.subpath ? `${stem} › ${l.subpath}` : stem))}</a>`;
+        },
+        inline: (md) => marked.parseInline(obsidianToMarkdown(md), { async: false }) as string,
+      }).html;
+    } catch (e: any) {
+      box.innerHTML = `<div class="dv-err">Dataview: ${esc(String(e?.message || e))}</div>`;
+    }
+    code.parentElement!.replaceWith(box);
+  }
+  // Markdown links between notes ([x](../a/b.md#Heading)) open in the app; web links open outside
+  const dir = path.split("/").slice(0, -1);
+  for (const a of root.querySelectorAll<HTMLAnchorElement>("a[href]")) {
+    const href = a.getAttribute("href")!;
+    if (/^[a-z]+:/i.test(href)) {
+      a.target = "_blank";
+      a.rel = "noopener";
+      continue;
+    }
+    const [file, hash] = href.split("#");
+    if (!/\.md$/i.test(decodeURIComponent(file || ""))) continue;
+    const parts = [...dir];
+    for (const seg of decodeURIComponent(file).split("/")) {
+      if (seg === "..") parts.pop();
+      else if (seg && seg !== ".") parts.push(seg);
+    }
+    a.removeAttribute("href");
+    a.classList.add("wl");
+    a.dataset.note = parts.join("/");
+    a.dataset.h = hash ? decodeURIComponent(hash).replace(/-/g, " ") : "";
+  }
+}
+
+function findHeading(root: HTMLElement, heading: string): HTMLElement | null {
+  const want = norm(heading);
+  const hs = [...root.querySelectorAll<HTMLElement>("[data-h]")];
+  const slug = (x: string) => x.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+  return (
+    hs.find((h) => h.dataset.h === want) ||
+    hs.find((h) => h.dataset.h!.startsWith(want)) ||
+    hs.find((h) => slug(h.dataset.h!) === slug(want)) || // GitHub-style anchors (#2-dsa--by-topic)
+    null
+  );
+}
+
+// The heading above a subtopic-ID line (so the whole subtopic is in view).
+function findSubtopic(root: HTMLElement, sid: string): HTMLElement | null {
+  const line = root.querySelector<HTMLElement>(`[data-sid="${sid}"]`);
+  if (!line) return null;
+  let el: Element | null = line;
+  while (el && !/^H[1-6]$/.test(el.tagName)) el = el.previousElementSibling;
+  return (el as HTMLElement) || line;
+}
+
+// ---------------------------------------------------------------------------
+// UI
+// ---------------------------------------------------------------------------
+
+const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T;
+let tab: "plan" | "chapters" | "notes" | "review" | "downloads" = (localStorage.getItem("study:tab") as any) || "chapters";
+let notesFolder = "";
+let area = localStorage.getItem("study:area") || ""; // "" = every area
+const areaOfPath = (p: string) => lib?.notes.find((n) => n.path === p)?.area || "";
+function areas(): { id: string; folder: string; home?: string; title: string }[] {
+  if (!lib) return [];
+  const ids = [...new Set(lib.notes.map((n) => n.area))].filter(Boolean);
+  return ids.map((id) => {
+    const folder = lib!.notes.find((n) => n.area === id)!.path.split("/")[0];
+    const homes = lib!.notes.filter((n) => n.area === id && /(^|\/)(00 Start Here|dashboard)\.md$/.test(n.path));
+    return { id, folder, title: id, home: homes.sort((a, b) => a.path.length - b.path.length)[0]?.path };
+  });
+}
+let openChapterKey: string | null = null;
+let chosen: Record<string, { voice?: string; edition?: string }> = {};
+let noteOpen: Note | null = null;
+let follow = true;
+let statusLine = "";
+
+const ICON = {
+  back: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20z"/></svg>',
+  gear: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M19.14 12.94a7.07 7.07 0 0 0 0-1.88l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7 7 0 0 0-1.63-.94l-.36-2.54A.5.5 0 0 0 13.9 2h-3.8a.5.5 0 0 0-.49.42l-.36 2.54c-.59.24-1.13.56-1.63.94l-2.39-.96a.5.5 0 0 0-.6.22L2.71 8.48a.5.5 0 0 0 .12.64l2.03 1.58a7.07 7.07 0 0 0 0 1.88l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32c.13.22.39.3.6.22l2.39-.96c.5.38 1.04.7 1.63.94l.36 2.54c.05.24.25.42.49.42h3.8c.24 0 .45-.18.49-.42l.36-2.54c.59-.24 1.13-.56 1.63-.94l2.39.96c.22.08.47 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58zM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7z"/></svg>',
+  play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>',
+  pause: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>',
+  back30: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 5V1L7 6l5 5V7a6 6 0 1 1-6 6H4a8 8 0 1 0 8-8z"/><text x="12" y="16" font-size="6.5" text-anchor="middle" font-family="sans-serif">30</text></svg>',
+  fwd30: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 5V1l5 5-5 5V7a6 6 0 1 0 6 6h2a8 8 0 1 1-8-8z"/><text x="12" y="16" font-size="6.5" text-anchor="middle" font-family="sans-serif">30</text></svg>',
+  note: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"/></svg>',
+};
+
+function fmt(s: number): string {
+  if (!isFinite(s) || s < 0) s = 0;
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = Math.floor(s % 60);
+  return h ? `${h}:${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}` : `${m}:${String(sec).padStart(2, "0")}`;
+}
+const mb = (n: number) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.round(n / 1e6)} MB`);
+
+let toastTimer = 0;
+function toast(msg: string) {
+  const el = $("#study-toast");
+  el.textContent = msg;
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => (el.hidden = true), 3500);
+}
+
+// ---- screens ---------------------------------------------------------------
+type Screen = "home" | "chapter" | "note" | "page" | "review" | "problems" | "problem";
+const SCREENS: Screen[] = ["home", "chapter", "note", "page", "review", "problems", "problem"];
+const stack: Screen[] = [];
+
+function show(screen: Screen) {
+  for (const s of SCREENS)
+    $(`#study-${s}`).classList.toggle("open", s === screen);
+  if (stack[stack.length - 1] !== screen) stack.push(screen);
+  $("#study-player").classList.toggle("in-study", true);
+  localStorage.setItem("study:open", "1");
+}
+
+export function studyIsOpen(): boolean {
+  return stack.length > 0;
+}
+
+export async function openStudy() {
+  if (!lib) await loadCachedLibrary();
+  mergeNativePositions();
+  stack.length = 0;
+  show("home");
+  renderHome();
+  void (async () => {
+    try {
+      statusLine = await refreshLibrary();
+    } catch (e: any) {
+      statusLine = e?.message || String(e);
+    }
+    statusLine = [statusLine, await runRules()].filter(Boolean).join(" ");
+    renderHome();
+  })();
+}
+
+function closeStudy() {
+  if (progDirty && progressOn()) void saveProgress();
+  stack.length = 0;
+  for (const s of SCREENS) $(`#study-${s}`).classList.remove("open");
+  $("#study-player").classList.remove("in-study");
+  localStorage.removeItem("study:open");
+  const frame = $<HTMLIFrameElement>("#study-page-frame");
+  frame.srcdoc = "";
+}
+
+// Hardware back / Esc. Returns true when Study handled it.
+export function studyBack(): boolean {
+  const viewer = document.querySelector(".mmd-viewer");
+  if (viewer) {
+    viewer.remove();
+    return true;
+  }
+  const sheet = $("#study-sheet");
+  if (!sheet.hidden) {
+    sheet.hidden = true;
+    return true;
+  }
+  if (!stack.length) return false;
+  stack.pop();
+  const prev = stack[stack.length - 1];
+  if (!prev) {
+    closeStudy();
+    return true;
+  }
+  stack.pop();
+  if (prev === "page") $<HTMLIFrameElement>("#study-page-frame").srcdoc = "";
+  if (prev !== "problem") destroyEditor();
+  show(prev);
+  if (prev === "home") renderHome();
+  if (prev === "chapter") renderChapter();
+  return true;
+}
+
+let renderPending = false;
+function rerender() {
+  if (renderPending) return;
+  renderPending = true;
+  requestAnimationFrame(() => {
+    renderPending = false;
+    const top = stack[stack.length - 1];
+    if (top === "home") renderHome();
+    else if (top === "chapter") renderChapter();
+  });
+}
+
+function paintProgress(id: string) {
+  const f = inflight.get(id);
+  for (const el of document.querySelectorAll<HTMLElement>(`[data-dl="${id}"]`))
+    el.textContent = f ? `${Math.round((100 * f.done) / (f.total || 1))}%` : "";
+}
+
+// ---- home ------------------------------------------------------------------
+function renderHome() {
+  for (const b of document.querySelectorAll<HTMLElement>("#study-tabs button"))
+    b.classList.toggle("on", b.dataset.tab === tab);
+  const body = $("#study-body");
+  const q = $<HTMLInputElement>("#study-q").value.trim();
+  $("#study-status").textContent = statusLine;
+  if (!lib) {
+    body.innerHTML = `<div class="st-empty">
+      <p>The Study library is built on the Mac by <code>build_library.py</code> and read from Google Drive.</p>
+      <button class="open-btn" data-act="connect">${driveConnected() && !hasReadAccess() ? "Reconnect Google Drive" : "Connect Google Drive"}</button>
+      <label class="open-btn ghost">Load library file…<input type="file" accept=".gz,.json" data-act="file" hidden></label>
+    </div>`;
+    return;
+  }
+  const as = areas();
+  $("#study-areas").innerHTML = as.length > 1
+    ? [`<button class="chip ${area ? "" : "on"}" data-area="">All</button>`, ...as.map((a) => `<button class="chip ${area === a.id ? "on" : ""}" data-area="${esc(a.id)}">${esc(a.title)}</button>`)].join("")
+    : "";
+  if (q) return renderSearch(body, q);
+  const hub = as.find((a) => a.id === area)?.home;
+  const hubRow = hub && tab !== "downloads"
+    ? `<button class="st-row st-hub" data-note="${esc(hub)}"><span class="st-row-main"><span class="st-row-title">🏠 ${esc(lib.notes.find((n) => n.path === hub)?.title || hub)}</span><span class="st-row-sub">${esc(area)} home note</span></span></button>`
+    : "";
+  if (tab === "chapters") renderChapters(body);
+  else if (tab === "notes") renderNotesTree(body);
+  else if (tab === "review") renderDecks(body);
+  else if (tab === "plan") renderPlan(body);
+  else renderDownloads(body);
+  if (hubRow) body.insertAdjacentHTML("afterbegin", hubRow);
+}
+
+function chapterRow(c: Chapter): string {
+  const t = pickTrack(c, cfg.voice);
+  const pct = Math.round(progressOf(t) * 100);
+  const dl = t && downloads[t.id] ? "⬇︎ on phone" : t && inflight.has(t.id) ? `<span data-dl="${t.id}"></span>` : "";
+  const up = st.upNext.indexOf(c.key);
+  return `<button class="st-row" data-chapter="${esc(c.key)}">
+    <span class="st-row-main"><span class="st-row-title">${esc(c.title)}</span>
+    <span class="st-row-sub">${t ? `${esc(t.voice)} · ${esc(t.kind)}${t.version ? " " + t.version : ""} · ${fmt(t.duration)}` : "no audio"} ${dl ? "· " + dl : ""}${up >= 0 ? ` · Up next #${up + 1}` : ""}</span>
+    <span class="st-bar"><span style="width:${pct}%"></span></span></span>
+    <span class="st-pct">${pct ? pct + "%" : ""}</span></button>`;
+}
+
+function renderChapters(body: HTMLElement) {
+  const L = lib!;
+  let html = "";
+  const cur = st.track ? trackIndex.get(st.track) : undefined;
+  if (cur && (!area || (cur.chapter.note ? areaOfPath(cur.chapter.note) === area : area === "UPSC"))) {
+    const p = positions[cur.track.id];
+    html += `<div class="st-continue">
+      <div class="st-cont-label">Continue</div>
+      <div class="st-cont-title">${esc(cur.chapter.title)}</div>
+      <div class="st-row-sub">${esc(cur.track.voice)} · ${esc(cur.track.kind)} · ${fmt(p?.t || 0)} / ${fmt(cur.track.duration)}</div>
+      <button class="open-btn" data-play="${cur.track.id}">${ICON.play} Play</button></div>`;
+  }
+  if (st.upNext.length) {
+    html += `<h3 class="st-h">Up next</h3>`;
+    for (const k of st.upNext) {
+      const c = L.chapters.find((x) => x.key === k);
+      if (c) html += chapterRow(c);
+    }
+  }
+  const inArea = L.chapters.filter((c) => !area || (c.note ? areaOfPath(c.note) === area : area === "UPSC"));
+  const subjects = [...new Set([...inArea].sort((a, b) => a.order - b.order).map((c) => c.subject))];
+  for (const s of subjects) {
+    html += `<h3 class="st-h">${esc(s)}</h3>`;
+    for (const c of inArea.filter((x) => x.subject === s).sort((a, b) => a.order - b.order)) html += chapterRow(c);
+  }
+  if (!inArea.length) html += `<p class="st-note">No audio chapters in ${esc(area)} yet — see Notes.</p>`;
+  body.innerHTML = html;
+}
+
+function renderNotesTree(body: HTMLElement) {
+  const L = lib!;
+  const prefix = notesFolder ? notesFolder + "/" : "";
+  const folders = new Map<string, number>();
+  const files: Note[] = [];
+  const pages: Page[] = [];
+  for (const n of L.notes) {
+    if (!n.path.startsWith(prefix)) continue;
+    const rest = n.path.slice(prefix.length).split("/");
+    if (rest.length > 1) folders.set(rest[0], (folders.get(rest[0]) || 0) + 1);
+    else files.push(n);
+  }
+  for (const p of L.pages) {
+    if (!p.path.startsWith(prefix)) continue;
+    const rest = p.path.slice(prefix.length).split("/");
+    if (rest.length > 1) folders.set(rest[0], folders.get(rest[0]) || 0);
+    else pages.push(p);
+  }
+  const crumbs = ["All", ...(notesFolder ? notesFolder.split("/") : [])];
+  let html = `<nav class="st-crumbs">${crumbs
+    .map((c, i) => `<button data-folder="${esc(crumbs.slice(1, i + 1).join("/"))}">${esc(c)}</button>`)
+    .join("<span>›</span>")}</nav>`;
+  for (const [f, n] of [...folders].sort((a, b) => a[0].localeCompare(b[0])))
+    html += `<button class="st-row" data-folder="${esc(prefix + f)}"><span class="st-row-main"><span class="st-row-title">📁 ${esc(f)}</span><span class="st-row-sub">${n} notes</span></span></button>`;
+  for (const n of files.sort((a, b) => a.path.localeCompare(b.path)))
+    html += `<button class="st-row" data-note="${esc(n.path)}"><span class="st-row-main"><span class="st-row-title">${esc(n.title)}</span><span class="st-row-sub">${esc(n.path.split("/").pop()!)}</span></span></button>`;
+  for (const p of pages.sort((a, b) => a.path.localeCompare(b.path)))
+    html += `<button class="st-row" data-page="${esc(p.path)}"><span class="st-row-main"><span class="st-row-title">🌐 ${esc(p.title)}</span><span class="st-row-sub">interactive page</span></span></button>`;
+  body.innerHTML = html;
+}
+
+function renderDownloads(body: HTMLElement) {
+  const ids = Object.keys(downloads);
+  const total = ids.reduce((n, id) => n + (downloads[id]?.size || 0), 0);
+  let html = `<p class="st-note">${mb(total)} of ${mb(cfg.capMB * 1e6)} used · ${ids.length} file(s).
+    Kept: the current chapter and the next ${cfg.keepAhead}, in your voice (${esc(cfg.voice || "any")}). Finished or untouched files go after ${cfg.evictDays} days; ones you downloaded yourself stay until finished.</p>
+    <button class="open-btn" data-act="rules">Apply rules now</button>`;
+  for (const [id, f] of inflight) {
+    const info = trackIndex.get(id);
+    html += `<div class="st-dlrow"><span>${esc(info?.chapter.title || id)} — ${esc(info?.track.voice || "")}</span><span data-dl="${id}">${Math.round((100 * f.done) / (f.total || 1))}%</span></div>`;
+  }
+  for (const id of ids.sort((a, b) => downloads[b].lastPlayed - downloads[a].lastPlayed)) {
+    const info = trackIndex.get(id);
+    const d = downloads[id];
+    html += `<div class="st-dlrow"><span>${esc(info?.chapter.title || "(not in library)")}<br><small>${esc(info ? `${info.track.voice} · ${info.track.kind}${info.track.version ? " " + info.track.version : ""}` : id)} · ${mb(d.size)}${d.manual ? " · kept by you" : ""} · ${Math.round(progressOf(info?.track || null) * 100)}%</small></span>
+      <button class="chip" data-rm="${id}">Remove</button></div>`;
+  }
+  body.innerHTML = html;
+}
+
+// ---- flashcards -------------------------------------------------------------
+const DECK_NAME = (d: string) => (d === "default" ? "General" : d.toUpperCase().replace("ANTHROPOLOGY", "Anthropology"));
+function cardsInArea(): Card[] {
+  return area ? cards.filter((c) => areaOfPath(c.note) === area) : cards;
+}
+function dueCount(cs: Card[]) {
+  const now = Date.now();
+  let due = 0,
+    fresh = 0;
+  for (const c of cs) {
+    const s = schedOf(c);
+    if (!s) fresh++;
+    else if (s.due <= now) due++;
+  }
+  return { due, fresh };
+}
+function renderDecks(body: HTMLElement) {
+  const cs = cardsInArea();
+  const decks = [...new Set(cs.map((c) => c.deck))].sort();
+  const all = dueCount(cs);
+  let html = `<p class="st-note">${cs.length} cards from your notes (question::answer lines in notes tagged flashcards). Reviews are kept on this device; notes are never changed.</p>`;
+  html += `<button class="open-btn" data-review="*" ${all.due + all.fresh ? "" : "disabled"}>Review all · ${all.due} due · ${all.fresh} new</button>`;
+  for (const d of decks) {
+    const dc = cs.filter((c) => c.deck === d);
+    const k = dueCount(dc);
+    const notes = new Set(dc.map((c) => c.note)).size;
+    html += `<button class="st-row" data-review="${esc(d)}"><span class="st-row-main"><span class="st-row-title">${esc(DECK_NAME(d))}</span><span class="st-row-sub">${dc.length} cards · ${notes} notes</span></span><span class="st-pct">${k.due ? `<b>${k.due}</b> due` : ""}${k.fresh ? ` ${k.fresh} new` : ""}</span></button>`;
+  }
+  body.innerHTML = html;
+}
+
+// ---- plan ------------------------------------------------------------------------
+const openBlocks = new Set<string>(); // "<plan index>:<block index>" shown with their items
+const fmtDay = (t: number, opts: Intl.DateTimeFormatOptions = { day: "numeric", month: "short" }) => new Date(t).toLocaleDateString("en-GB", opts);
+const bar = (done: number, total: number) =>
+  `<span class="pl-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${done}"><i style="width:${total ? Math.round((100 * done) / total) : 0}%"></i></span>`;
+function plansInArea(): StudyPlan[] {
+  const folder = areas().find((a) => a.id === area)?.folder;
+  return area && folder ? plans.filter((p) => p.path.startsWith(folder + "/")) : plans;
+}
+function itemButton(it: PlanItem): string {
+  const done = itemDone(it);
+  return `<button class="pl-item ${done ? "done" : ""}" data-tick="${it.key}" aria-pressed="${done}"${it.checked ? ' title="Ticked in the note"' : ""}>
+    <span class="pl-box" aria-hidden="true">${done ? "✓" : ""}</span><span class="pl-text">${esc(it.text)}${it.checked ? ' <small>· in note</small>' : ""}</span></button>`;
+}
+function blockHtml(pi: number, bi: number): string {
+  const pl = plansInArea()[pi];
+  const b = pl.blocks[bi];
+  const id = `${pi}:${bi}`;
+  const items = b.sections.flatMap((x) => x.items);
+  const done = items.filter(itemDone).length;
+  const dates = b.start != null ? ` · ${fmtDay(b.start)} – ${fmtDay(b.end!)}` : "";
+  const isOpen = openBlocks.has(id);
+  let h = `<button class="st-row pl-block" data-plan-block="${id}" aria-expanded="${isOpen}"><span class="st-row-main"><span class="st-row-title">${esc(b.title || pl.title)}</span><span class="st-row-sub">${esc(b.sections.map((x) => x.title).filter(Boolean).join(" · ") || pl.title)}${dates}</span>${bar(done, items.length)}</span><span class="st-pct">${done}/${items.length}</span></button>`;
+  if (isOpen)
+    h += `<div class="pl-items">${b.sections.map((x) => `${x.title ? `<div class="pl-sec">${esc(x.title)}${x.sub ? `<small>${esc(x.sub)}</small>` : ""}</div>` : ""}${x.items.map(itemButton).join("")}`).join("")}</div>`;
+  return h;
+}
+function renderPlan(body: HTMLElement) {
+  const ps = plansInArea();
+  if (!ps.length) {
+    body.innerHTML = `<p class="st-note">No plan notes${area ? ` in ${esc(area)}` : ""}. List them under <code>plan.notes</code> in <code>.learn/config.json</code>: a note with <code>## Month N</code> headings and <code>- [ ]</code> lines.</p>`;
+    return;
+  }
+  const now = Date.now();
+  const todayT = dayStart(now);
+  let h = "";
+  const dated = ps.find((p) => p.start != null && p.blockDays);
+  if (dated) {
+    const di = ps.indexOf(dated);
+    const t = planToday(dated, itemDone, now);
+    const all = planCounts(dated, itemDone);
+    const months = dated.blocks.filter((b) => b.month).length;
+    const head = t.block
+      ? `Month ${t.block.month} of ${months} · ${fmtDay(t.block.start!)} – ${fmtDay(t.block.end!)}`
+      : t.notStarted
+        ? `Starts ${fmtDay(dated.start!, { weekday: "short", day: "numeric", month: "short" })}`
+        : "Plan finished";
+    const sub = t.block ? `Day ${t.dayOfBlock} of ${dated.blockDays} · ${t.daysLeft} day${t.daysLeft === 1 ? "" : "s"} left in this block` : t.notStarted ? "Month 1 preview below" : "Every block's dates have passed";
+    h += `<div class="pl-head"><div class="pl-kicker">Today · ${fmtDay(now, { weekday: "long", day: "numeric", month: "long" })}</div>
+      <div class="pl-title">${esc(head)}</div><div class="pl-sub">${esc(sub)}</div>
+      ${bar(all.done, all.total)}<div class="pl-sub">${all.done} of ${all.total} chapters · <button class="linkish" data-note="${esc(dated.path)}">open ${esc(dated.title)}</button></div></div>`;
+    const hToday = holidays.filter((x) => dayStart(x.date) === todayT);
+    const soon = holidays.filter((x) => dayStart(x.date) > todayT && dayStart(x.date) <= todayT + 14 * 86400000);
+    if (hToday.length || soon.length)
+      h += `<p class="pl-hol">${hToday.length ? `🎉 Today: <b>${esc(hToday.map((x) => x.name).join(", "))}</b>` : ""}${hToday.length && soon.length ? " · " : ""}${soon.length ? `Next: ${soon.map((x) => `${esc(x.name)} (${fmtDay(dayStart(x.date), { weekday: "short", day: "numeric", month: "short" })})`).join(", ")}` : ""}</p>`;
+    if (t.sections.length) {
+      h += `<h3 class="pl-h">${t.block ? "Today's reading" : "First block"}</h3>`;
+      for (const x of t.sections) {
+        const pace = x.pagesPerDay ? `${x.pagesPerDay} pages a day to finish by ${fmtDay(x.block.end!)}` : x.next ? "" : "Done";
+        h += `<div class="pl-card"><div class="pl-card-title">${esc(x.section.title)}</div>${x.section.sub ? `<div class="pl-sub">${esc(x.section.sub)}</div>` : ""}
+          ${x.next ? `<div class="pl-next">Next</div>${itemButton(x.next)}` : `<p class="pl-sub">✓ Every chapter done.</p>`}
+          ${bar(x.done, x.total)}<div class="pl-sub">${x.done} of ${x.total} chapters${pace ? ` · ${esc(pace)}` : ""}${x.behindPages && t.block ? ` · <span class="pl-behind">${x.behindPages} pages behind</span>` : ""}</div></div>`;
+      }
+    }
+    if (t.catchUp.length) {
+      h += `<h3 class="pl-h">Catch up</h3>`;
+      for (const c of t.catchUp) h += blockHtml(di, dated.blocks.indexOf(c.block));
+    }
+    h += `<h3 class="pl-h">All blocks</h3>`;
+    dated.blocks.forEach((_, bi) => (h += blockHtml(di, bi)));
+  }
+  ps.forEach((pl, pi) => {
+    if (pl === dated) return;
+    const c = planCounts(pl, itemDone);
+    h += `<h3 class="pl-h">${esc(pl.title)} <small>${c.done}/${c.total} · <button class="linkish" data-note="${esc(pl.path)}">open note</button></small></h3>`;
+    pl.blocks.forEach((_, bi) => (h += blockHtml(pi, bi)));
+  });
+  h += `<p class="st-note pl-save">${esc(progressLine())}${progressOn() ? ` <button class="linkish" data-act="progress-save">Save now</button>` : ""}</p>`;
+  body.innerHTML = h;
+}
+
+function toggleTick(key: string) {
+  const x = planItems.get(key);
+  if (!x) return;
+  if (x.item.checked) return toast("Ticked in the note itself — untick it in Obsidian.");
+  setTick(key, !itemDone(x.item));
+  markProgress(2 * 60000); // a burst of ticks becomes one commit
+  redrawKeepingFocus(`[data-tick="${key}"]`);
+}
+
+/**
+ * Redraw the home screen and put the focus back (keyboard, TV remote) on the focusable element at the same
+ * position: the same item in a list, the new "Next" item in a card, the same block row. `sel` is the
+ * fallback. innerHTML redraws would otherwise drop the focus to <body>.
+ */
+function redrawKeepingFocus(sel: string) {
+  const body = $("#study-body");
+  const all = () => [...body.querySelectorAll<HTMLElement>("button, [href], input")];
+  const active = document.activeElement as HTMLElement | null;
+  const idx = active && body.contains(active) ? all().indexOf(active) : all().findIndex((e) => e.matches(sel));
+  renderHome();
+  (all()[idx] || body.querySelector<HTMLElement>(sel))?.focus();
+}
+
+// ---- practice screens -------------------------------------------------------------
+function problemRow(p: Problem): string {
+  const d = DIFF_CLASS(p.difficulty);
+  const langs = [...new Set([...Object.keys(p.code), ...p.solutions.map((s) => s.lang)])].map((l) => LANG_NAME[l as keyof typeof LANG_NAME] || l);
+  const sub = [p.kind === "tests" ? `${p.tests.length + p.largeCount} tests` : p.kind, p.solutions.length ? `${p.solutions.length} solution${p.solutions.length === 1 ? "" : "s"}` : "", Object.keys(p.code).length ? "your code" : "", langs.join(" · ")]
+    .filter(Boolean).join(" · ");
+  return `<button class="st-row" data-problem="${esc(p.id)}"><span class="st-row-main"><span class="st-row-title">💻 ${esc(p.title)}</span><span class="st-row-sub">${esc(sub)}</span></span>${d ? `<span class="pr-diff ${d}">${esc(p.difficulty)}</span>` : ""}</button>`;
+}
+function openProblems(title: string, items: Problem[]) {
+  $("#study-problems-title").textContent = `Practice · ${title}`;
+  $("#study-problems-body").innerHTML =
+    `<p class="st-note">${items.length} problem${items.length === 1 ? "" : "s"} from the practice app (practice/problems in the vault).</p>` + items.map(problemRow).join("");
+  show("problems");
+}
+function codeBlock(code: string, lang: string): string {
+  return `<pre class="pr-code"><code class="language-${esc(lang)}">${esc(code)}</code></pre>`;
+}
+function openProblem(id: string) {
+  const p = problems.find((x) => x.id === id);
+  if (!p) return toast("Problem not in the library");
+  problemOpen = p;
+  $("#study-problem-title").textContent = p.title;
+  const body = $("#study-problem-body");
+  const d = DIFF_CLASS(p.difficulty);
+  let h = `<div class="pr-head">${d ? `<span class="pr-diff ${d}">${esc(p.difficulty)}</span>` : ""}${p.tags.map((t) => `<span class="pr-tag">${esc(t)}</span>`).join("")}</div>`;
+  if (p.fn) h += `<p class="pr-sig"><code>${esc(signatureText(p.fn))}</code>${p.compare !== "exact" ? ` <small>· any order (${esc(p.compare)})</small>` : ""}</p>`;
+  h += `<div class="pr-statement">${p.notes ? renderNote({ path: p.dir + "/README.md", area: "FAANG", title: p.title, text: p.notes, mtime: 0 }) : `<p class="st-note">No statement written.</p>`}</div>`;
+  if (p.tests.length) {
+    const ex = p.tests.slice(0, Math.max(1, p.examples || 3));
+    const names = p.fn?.params?.map((x) => x.name) || [];
+    h += `<h3>Examples</h3><div class="pr-tests">${ex
+      .map((t, i) => `<div class="pr-case"><div class="pr-case-n">${i + 1}${t.note ? ` · ${esc(t.note)}` : ""}</div>${t.args.map((a, k) => `<div><b>${esc(names[k] || `arg ${k + 1}`)}</b> = <code>${esc(showValue(a))}</code></div>`).join("")}<div><b>→</b> <code>${esc(showValue(t.expected))}</code></div></div>`)
+      .join("")}</div>`;
+    const more = p.tests.length - ex.length;
+    h += `<p class="st-note">${more > 0 ? `${more} more test case${more === 1 ? "" : "s"}. ` : ""}${p.largeCount ? `${p.largeCount} large speed test${p.largeCount === 1 ? "" : "s"} run on the Mac only.` : ""}</p>`;
+  }
+  if (p.fn && p.tests.length) h += `<h3 id="pr-run-h">Run your code</h3><div id="pr-run"></div>`;
+  for (const [lang, code] of Object.entries(p.code)) h += `<h3>Your code in git · ${esc(LANG_NAME[lang as keyof typeof LANG_NAME] || lang)}</h3>${codeBlock(code!, lang)}`;
+  if (p.solutions.length) {
+    h += `<h3>Solutions</h3>`;
+    for (const s of p.solutions)
+      h += `<details class="pr-sol"><summary><b>${esc(s.name)}</b> · ${esc(LANG_NAME[s.lang] || s.lang)}${s.reference ? " · reference" : ""}</summary>${s.notes ? `<p class="st-note">${esc(s.notes)}</p>` : ""}${codeBlock(s.code, s.lang)}</details>`;
+  }
+  const note = [...problemsNote].find(([, ps]) => ps.includes(p))?.[0];
+  if (note) h += `<p class="st-note">Topic note: <button class="linkish" data-note="${esc(note)}">${esc(lib?.notes.find((n) => n.path === note)?.title || note)}</button></p>`;
+  body.innerHTML = h;
+  decorate(body, p.dir + "/README.md");
+  show("problem");
+  body.scrollTop = 0;
+  if (p.fn && p.tests.length) {
+    void paintRunner(p);
+    if (runLang === "python") warmPython().catch(() => {}); // start Python while the statement is read
+  }
+}
+
+async function paintRunner(p: Problem) {
+  const box = document.getElementById("pr-run");
+  if (!box) return;
+  const remote = remoteConf();
+  const chips = RUN_LANGS.map((l) => {
+    const local = (LOCAL_LANGS as string[]).includes(l);
+    const where = local ? "on this device" : remote ? "on the Mac" : "needs the Mac runner (⚙)";
+    return `<button class="chip ${l === runLang ? "on" : ""}" data-runlang="${l}" title="${esc(where)}">${esc(LANG_NAME[l])}${local ? "" : " · Mac"}</button>`;
+  }).join("");
+  box.innerHTML = `<div class="chip-row st-wrap">${chips}</div>
+    <div id="pr-editor" class="pr-editor"></div>
+    <div class="st-actions">
+      <button class="open-btn" data-act="run-code">Run ${p.tests.length} test${p.tests.length === 1 ? "" : "s"}</button>
+      <button class="open-btn ghost" data-act="code-reset" title="Your code from git, else the starter">Reset</button>
+      ${p.solutions.some((s) => s.lang === runLang) ? `<button class="open-btn ghost" data-act="code-solution">Load a solution</button>` : ""}
+    </div>
+    <p class="st-note" id="pr-run-where">${(LOCAL_LANGS as string[]).includes(runLang) ? `Runs offline on this device. Time limit ${runLimit() / 1000} s.${runLang === "python" ? " Python takes a few seconds to start the first time." : ""}` : remote ? "Runs on the Mac runner over Wi-Fi." : "Java and Rust run on the Mac: set up the Mac runner in ⚙."}${p.largeCount ? ` The ${p.largeCount} large speed test${p.largeCount === 1 ? "" : "s"} run only on the Mac.` : ""}</p>
+    <div id="pr-results" aria-live="polite"></div>`;
+  await mountEditor(document.getElementById("pr-editor")!, startCode(p, runLang), `code.${LANG_EXT[runLang]}`, (code) => {
+    try {
+      localStorage.setItem(draftKey(p.id, runLang), code);
+    } catch {
+      /* full: the code stays in the editor */
+    }
+  });
+}
+
+// Browsers round timers (to 0.1 ms or more), so a very fast case can read 0.
+const msText = (ms: number) => (ms < 0.1 ? "< 0.1 ms" : ms < 10 ? `${ms.toFixed(1)} ms` : `${Math.round(ms)} ms`);
+function resultsHtml(r: RunResult, p: Problem): string {
+  if (!r.ok) return `<div class="pr-res-head bad">${esc(r.phase === "time" ? "⏱ Time limit" : r.phase === "compile" ? "✗ Did not compile / start" : "✗ Not run")}</div><pre class="pr-code">${esc(r.message || "")}</pre>`;
+  const ms = r.results.reduce((a, x) => a + (x.ms || 0), 0);
+  const all = r.passed === r.total;
+  let h = `<div class="pr-res-head ${all ? "good" : "bad"}">${all ? "✓" : "✗"} ${r.passed} of ${r.total} passed · ${msText(ms)} · ${r.where === "mac" ? "on the Mac" : "on this device"}</div>`;
+  const names = p.fn?.params?.map((x) => x.name) || [];
+  r.results.slice(0, 80).forEach((x, i) => {
+    const t = p.tests[i];
+    const icon = x.status === "pass" ? "✓" : x.status === "fail" ? "✗" : x.status === "error" ? "⚠" : "…";
+    const open = x.status !== "pass";
+    h += `<details class="pr-res ${x.status}" ${open && i < 5 ? "open" : ""}><summary>${icon} Case ${i + 1}${t?.note ? ` · ${esc(t.note)}` : ""}${x.ms != null ? ` <small>${msText(x.ms)}</small>` : ""}</summary>`;
+    if (t) h += t.args.map((a, k) => `<div><b>${esc(names[k] || `arg ${k + 1}`)}</b> = <code>${esc(showValue(a, 400))}</code></div>`).join("");
+    h += `<div><b>expected</b> <code>${esc(showValue(x.expected, 400))}</code></div>`;
+    if (x.status !== "error" && x.status !== "notrun") h += `<div><b>got</b> <code>${esc(showValue(x.actual, 400))}</code></div>`;
+    if (x.error) h += `<pre class="pr-code">${esc(x.error)}</pre>`;
+    if (x.stdout.trim()) h += `<div class="st-note">printed:</div><pre class="pr-code">${esc(x.stdout.slice(0, 4000))}</pre>`;
+    h += `</details>`;
+  });
+  if (r.results.length > 80) h += `<p class="st-note">${r.results.length - 80} more cases not shown.</p>`;
+  return h;
+}
+
+async function runCode() {
+  const p = problemOpen;
+  if (!p || running) return;
+  const out = document.getElementById("pr-results")!;
+  const btn = document.querySelector<HTMLButtonElement>('[data-act="run-code"]');
+  const code = hasEditor() ? editorCode() : startCode(p, runLang); // never run an empty editor by mistake
+  const local = (LOCAL_LANGS as string[]).includes(runLang);
+  const remote = remoteConf();
+  if (!local && !remote) return toast("Set up the Mac runner in ⚙ to run Java and Rust.");
+  if (!code.trim()) return toast("No code to run yet: write your solution, or load one.");
+  running = true;
+  if (btn) (btn.disabled = true), (btn.textContent = "Running…");
+  out.innerHTML = `<p class="st-note">${local ? (runLang === "python" ? "Starting Python and running…" : "Running…") : "Sending to the Mac…"}</p>`;
+  try {
+    const r = local ? await runLocal(p, runLang as any, code, drivers, p.tests, runLimit()) : await runRemote(remote!, p, runLang as any, code);
+    if (problemOpen === p) out.innerHTML = resultsHtml(r, p);
+  } catch (e: any) {
+    out.innerHTML = `<pre class="pr-code">${esc(e?.message || String(e))}</pre>`;
+  } finally {
+    running = false;
+    if (btn) (btn.disabled = false), (btn.textContent = `Run ${p.tests.length} test${p.tests.length === 1 ? "" : "s"}`);
+  }
+}
+
+let reviewQ: Card[] = [];
+let reviewI = 0;
+let revealed = false;
+let reviewTitle = "";
+function startReview(list: Card[], title: string) {
+  reviewQ = cardQueue(list);
+  reviewI = 0;
+  revealed = false;
+  reviewTitle = title;
+  if (!reviewQ.length) return toast("Nothing due here — come back later.");
+  show("review");
+  renderReview();
+}
+const ivl = (days: number) => (days < 1 ? "10 min" : days < 30 ? `${days} d` : days < 365 ? `${Math.round(days / 30)} mo` : `${(days / 365).toFixed(1)} y`);
+function renderReview() {
+  const box = $("#study-review-body");
+  $("#study-review-title").textContent = reviewTitle;
+  const c = reviewQ[reviewI];
+  if (!c) {
+    box.innerHTML = `<div class="fc-done"><p>Done — ${reviewQ.length} card${reviewQ.length === 1 ? "" : "s"} reviewed.</p><button class="open-btn" data-act="review-close">Back</button></div>`;
+    (box.querySelector("button") as HTMLElement)?.focus();
+    return;
+  }
+  const md = (t: string) => marked.parse(obsidianToMarkdown(t), { async: false }) as string;
+  const s = schedOf(c);
+  const grades: Grade[] = ["again", "hard", "good", "easy"];
+  box.innerHTML = `<div class="fc-meta">${reviewI + 1} / ${reviewQ.length} · ${esc(DECK_NAME(c.deck))}${isNew(c) ? " · new" : ""}</div>
+    <div class="fc-card st-note-body"><div class="fc-front">${md(c.front)}</div>
+    ${revealed ? `<hr><div class="fc-back">${md(c.back)}</div>` : ""}</div>
+    <a class="wl fc-src" data-note="${esc(c.note)}" data-h="${esc(c.heading)}">${esc(c.note.split("/").pop()!.replace(/\.md$/, ""))}${c.heading ? " › " + esc(c.heading) : ""}</a>
+    <div class="fc-actions">${revealed
+      ? grades.map((g, i) => `<button class="open-btn fc-${g}" data-grade="${g}"><b>${g[0].toUpperCase() + g.slice(1)}</b><small>${ivl(nextSched(s, g).interval)} · ${i + 1}</small></button>`).join("")
+      : `<button class="open-btn" data-act="reveal">Show answer <small>space</small></button>`}</div>`;
+  box.querySelector<HTMLElement>(revealed ? '[data-grade="good"]' : '[data-act="reveal"]')?.focus();
+}
+function gradeCard(g: Grade) {
+  const c = reviewQ[reviewI];
+  if (!c || !revealed) return;
+  grade(c, g);
+  markProgress();
+  if (g === "again") reviewQ.push(c); // see it again in this session
+  reviewI++;
+  revealed = false;
+  renderReview();
+}
+
+// ---- search ---------------------------------------------------------------
+function renderSearch(body: HTMLElement, q: string) {
+  const L = lib!;
+  const ql = q.toLowerCase();
+  let html = "";
+  if (/^[a-z]+\d+-\d+$/.test(ql)) {
+    const n = L.notes.find((x) => x.text.includes("`" + ql + "`"));
+    if (n) html += `<button class="st-row" data-note="${esc(n.path)}" data-sid="${ql}"><span class="st-row-main"><span class="st-row-title">🔖 ${esc(ql)}</span><span class="st-row-sub">${esc(n.title)}</span></span></button>`;
+  }
+  for (const c of L.chapters.filter((c) => c.title.toLowerCase().includes(ql))) html += chapterRow(c);
+  const hits: { n: Note; i: number; title: boolean }[] = [];
+  for (const n of L.notes) {
+    if (n.title.toLowerCase().includes(ql)) hits.push({ n, i: -1, title: true });
+    else {
+      const i = n.text.toLowerCase().indexOf(ql);
+      if (i >= 0) hits.push({ n, i, title: false });
+    }
+  }
+  hits.sort((a, b) => Number(b.title) - Number(a.title));
+  for (const h of hits.slice(0, 60)) {
+    const snip =
+      h.i >= 0
+        ? esc(h.n.text.slice(Math.max(0, h.i - 50), h.i)) +
+          "<mark>" +
+          esc(h.n.text.slice(h.i, h.i + q.length)) +
+          "</mark>" +
+          esc(h.n.text.slice(h.i + q.length, h.i + q.length + 60))
+        : esc(h.n.path);
+    html += `<button class="st-row" data-note="${esc(h.n.path)}" data-find="${esc(q)}"><span class="st-row-main"><span class="st-row-title">${esc(h.n.title)}</span><span class="st-row-sub">${snip}</span></span></button>`;
+  }
+  for (const pr of problems.filter((p) => p.title.toLowerCase().includes(ql) || p.tags.some((t) => t.toLowerCase() === ql)).slice(0, 30))
+    html += problemRow(pr);
+  for (const p of L.pages.filter((p) => p.title.toLowerCase().includes(ql)))
+    html += `<button class="st-row" data-page="${esc(p.path)}"><span class="st-row-main"><span class="st-row-title">🌐 ${esc(p.title)}</span></span></button>`;
+  body.innerHTML = html || `<p class="st-note">Nothing found for “${esc(q)}”.</p>`;
+}
+
+// ---- chapter page ----------------------------------------------------------
+function openChapter(key: string) {
+  openChapterKey = key;
+  show("chapter");
+  renderChapter();
+}
+
+function editionKey(t: Track) {
+  return `${t.code}|${t.version || ""}`;
+}
+
+function renderChapter() {
+  const c = lib?.chapters.find((x) => x.key === openChapterKey);
+  if (!c) return;
+  $("#study-chapter-title").textContent = c.title;
+  const pick = pickTrack(c, cfg.voice);
+  const ch = (chosen[c.key] ||= {});
+  const voice = ch.voice || pick?.voice || "";
+  const editions: Track[] = [];
+  for (const t of c.tracks) if (!editions.some((e) => editionKey(e) === editionKey(t))) editions.push(t);
+  const edition = ch.edition || (pick ? editionKey(pick) : "");
+  const voices = [...new Set(c.tracks.filter((t) => editionKey(t) === edition).map((t) => t.voice))];
+  const track =
+    c.tracks.find((t) => t.voice === voice && editionKey(t) === edition) ||
+    c.tracks.find((t) => editionKey(t) === edition) ||
+    null;
+  const upIdx = st.upNext.indexOf(c.key);
+  let html = `<div class="st-sub">${esc(c.subject)}${c.idPrefix ? ` · IDs <code>${esc(c.idPrefix)}-…</code>` : ""}</div>
+    <div class="st-actions">
+      ${c.note ? `<button class="open-btn" data-note="${esc(c.note)}" data-h="${esc(c.heading || "")}">${ICON.note} Read the note</button>` : ""}
+      ${c.pages.map((p) => `<button class="open-btn ghost" data-page="${esc(p)}">🌐 ${esc(p.split("/").pop()!.replace(/\.html$/, ""))}</button>`).join("")}
+      <button class="open-btn ghost" data-upnext="${esc(c.key)}">${upIdx >= 0 ? "✓ In Up next" : "＋ Up next"}</button>
+    </div>`;
+  if (!c.tracks.length) {
+    $("#study-chapter-body").innerHTML = html + `<p class="st-note">No audio for this chapter yet.</p>`;
+    return;
+  }
+  html += `<h3 class="st-h">Edition</h3><div class="chip-row st-wrap">${editions
+    .map(
+      (e) =>
+        `<button class="chip ${editionKey(e) === edition ? "on" : ""}" data-edition="${editionKey(e)}">${esc(e.kind)}${e.version ? " " + e.version : ""}</button>`,
+    )
+    .join("")}</div>
+    <h3 class="st-h">Voice</h3><div class="chip-row st-wrap">${voices
+      .map((v) => `<button class="chip ${v === track?.voice ? "on" : ""}" data-voice="${esc(v)}">${esc(v)}${v === cfg.voice ? " ★" : ""}</button>`)
+      .join("")}</div>`;
+  if (track) {
+    const p = positions[track.id];
+    const have = !!downloads[track.id];
+    const busy = inflight.has(track.id);
+    html += `<div class="st-track">
+      <div><b>${fmt(track.duration)}</b> · ${mb(track.size)} · ${track.marks.length} parts${p ? ` · at ${fmt(p.t)}${p.finished ? " (finished)" : ""}` : ""}</div>
+      <div class="st-actions">
+        <button class="open-btn" data-play="${track.id}">${ICON.play} ${p && !p.finished && p.t > 5 ? "Resume" : "Play"}</button>
+        ${have ? `<button class="open-btn ghost" data-rm="${track.id}">Remove from phone</button>` : busy ? `<span class="st-note">Downloading <span data-dl="${track.id}"></span></span>` : `<button class="open-btn ghost" data-get="${track.id}">⬇︎ Download</button>`}
+      </div></div>
+      <h3 class="st-h">Parts</h3><div class="st-marks">`;
+    const curMark = now?.track.id === track.id ? markAt(track, now.pos) : -1;
+    track.marks.forEach((m, i) => {
+      html += `<button class="st-mark ${i === curMark ? "on" : ""}" data-seek="${track.id}" data-t="${m.t}">
+        <span class="st-mark-t">${fmt(m.t)}</span><span class="st-mark-title">${esc(m.title)}</span>
+        ${m.id ? `<span class="st-mark-id" data-sidnote="${esc(c.note || "")}" data-sid="${m.id}">${m.id}</span>` : ""}</button>`;
+    });
+    html += `</div>`;
+  }
+  $("#study-chapter-body").innerHTML = html;
+}
+
+// ---- note view ---------------------------------------------------------------
+function resolveNote(ref: string): Note | null {
+  if (!lib) return null;
+  const byPath = lib.notes.find((n) => n.path === ref);
+  if (byPath) return byPath;
+  const stem = ref.split("/").pop()!.replace(/\.md$/, "").toLowerCase();
+  return noteByStem.get(stem) || null;
+}
+
+function openNote(ref: string, opts: { heading?: string; sid?: string; find?: string } = {}) {
+  const n = resolveNote(ref);
+  if (!n) {
+    const p = pageByStem.get(ref.split("/").pop()!.toLowerCase());
+    if (p) return openPage(p.path);
+    toast(`Note not in the library: ${ref}`);
+    return;
+  }
+  const body = $("#study-note-body");
+  if (noteOpen !== n) {
+    noteOpen = n;
+    body.innerHTML = renderNote(n);
+    decorate(body, n.path);
+  }
+  $("#study-note-title").textContent = n.title;
+  const nc = cardsByNote.get(n.path)?.length || 0;
+  $("#study-note-cards").hidden = !nc;
+  $("#study-note-cards").textContent = `${nc} cards`;
+  const np = problemsNote.get(n.path)?.length || 0;
+  $("#study-note-practice").hidden = !np;
+  $("#study-note-practice").textContent = `💻 ${np} problem${np === 1 ? "" : "s"}`;
+  show("note");
+  paintFollow();
+  requestAnimationFrame(() => {
+    let target: HTMLElement | null = null;
+    if (opts.sid) target = findSubtopic(body, opts.sid);
+    if (!target && opts.heading) target = findHeading(body, opts.heading);
+    if (!target && opts.find) target = findText(body, opts.find);
+    if (target) {
+      target.scrollIntoView({ block: "start" });
+      flash(target);
+    } else body.scrollTop = 0;
+  });
+}
+
+function findText(root: HTMLElement, q: string): HTMLElement | null {
+  const ql = q.toLowerCase();
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode())
+    if ((n.textContent || "").toLowerCase().includes(ql)) return n.parentElement;
+  return null;
+}
+
+function flash(el: HTMLElement) {
+  el.classList.remove("st-flash");
+  void el.offsetWidth;
+  el.classList.add("st-flash");
+}
+
+// The open note follows the audio: scroll to the subtopic being read.
+let lastFollowed = "";
+function followAudio() {
+  if (!follow || !now || !noteOpen || stack[stack.length - 1] !== "note") return;
+  if (now.chapter.note !== noteOpen.path) return;
+  const i = markAt(now.track, now.pos);
+  const sid = i >= 0 ? now.track.marks[i].id : undefined;
+  if (!sid || sid === lastFollowed) return;
+  lastFollowed = sid;
+  const el = findSubtopic($("#study-note-body"), sid);
+  if (el) {
+    el.scrollIntoView({ block: "start", behavior: "smooth" });
+    flash(el);
+  }
+}
+
+function paintFollow() {
+  const b = $("#study-follow");
+  const relevant = !!now && !!noteOpen && now.chapter.note === noteOpen.path;
+  b.hidden = !relevant;
+  b.classList.toggle("on", follow);
+}
+
+// ---- page view -----------------------------------------------------------------
+function openPage(path: string) {
+  const p = lib?.pages.find((x) => x.path === path) || pageByStem.get(path.toLowerCase());
+  if (!p) return toast("Page not in the library");
+  $("#study-page-title").textContent = p.title;
+  const frame = $<HTMLIFrameElement>("#study-page-frame");
+  if (p.big && !p.html) {
+    frame.srcdoc = "";
+    void bigText(p.sha!).then((html) => {
+      if (stack[stack.length - 1] === "page" && $("#study-page-title").textContent === p.title) frame.srcdoc = html || "<p>This page is not on the device yet. Sync the notes (⚙).</p>";
+    });
+  } else frame.srcdoc = p.html;
+  show("page");
+}
+
+// ---- mini player -------------------------------------------------------------------
+function paintPlayer() {
+  const bar = $("#study-player");
+  if (!now) {
+    bar.hidden = true;
+    return;
+  }
+  bar.hidden = false;
+  const i = markAt(now.track, now.pos);
+  const mark = i >= 0 ? now.track.marks[i] : null;
+  $("#sp-title").textContent = mark ? mark.title : now.chapter.title;
+  $("#sp-sub").textContent = `${now.chapter.title} · ${now.track.voice}`;
+  $("#sp-time").textContent = `${fmt(now.pos)} / ${fmt(now.dur)}`;
+  $("#sp-play").innerHTML = now.playing ? ICON.pause : ICON.play;
+  $("#sp-rate").textContent = `${cfg.rate}×`;
+  const seek = $<HTMLInputElement>("#sp-seek");
+  if (!seeking) {
+    seek.max = String(Math.max(1, now.dur));
+    seek.value = String(now.pos);
+    seek.style.setProperty("--fill", `${(100 * now.pos) / Math.max(1, now.dur)}%`);
+  }
+  // keep the current part highlighted on an open chapter page
+  if (stack[stack.length - 1] === "chapter")
+    for (const el of document.querySelectorAll<HTMLElement>(".st-mark")) {
+      const on = el.dataset.seek === now.track.id && Number(el.dataset.t) === mark?.t;
+      if (on !== el.classList.contains("on")) el.classList.toggle("on", on);
+    }
+}
+let seeking = false;
+
+// ---- settings sheet --------------------------------------------------------------------
+function openSheet() {
+  const voices = lib ? [...new Set(lib.chapters.flatMap((c) => c.tracks.map((t) => t.voice)))].sort() : [];
+  $("#study-sheet-body").innerHTML = `
+    <div class="ss-title">Study settings</div>
+    <label class="st-label">Preferred voice</label>
+    <div class="chip-row st-wrap">${voices.map((v) => `<button class="chip ${v === cfg.voice ? "on" : ""}" data-setvoice="${esc(v)}">${esc(v)}</button>`).join("")}</div>
+    <label class="st-label">Keep ready: current chapter + next <b>${cfg.keepAhead}</b></label>
+    <input type="range" min="0" max="6" value="${cfg.keepAhead}" data-set="keepAhead">
+    <label class="st-label">Space for audio: <b>${mb(cfg.capMB * 1e6)}</b></label>
+    <input type="range" min="256" max="16384" step="256" value="${cfg.capMB}" data-set="capMB">
+    <label class="st-label">Remove finished / untouched files after <b>${cfg.evictDays}</b> days</label>
+    <input type="range" min="1" max="60" value="${cfg.evictDays}" data-set="evictDays">
+    <label class="st-check"><input type="checkbox" data-set="autoDownload" ${cfg.autoDownload ? "checked" : ""}> Download automatically</label>
+    <label class="st-check"><input type="checkbox" data-set="wifiOnly" ${cfg.wifiOnly ? "checked" : ""}> Only on Wi-Fi</label>
+    <label class="st-label">Notes from git (vault repository)</label>
+    <input class="st-input" id="vault-repo" placeholder="owner/repository" value="${esc(vaultConf()?.repo || "")}" autocomplete="off" spellcheck="false">
+    <input class="st-input" id="vault-branch" placeholder="branch" value="${esc(vaultConf()?.branch || "main")}" autocomplete="off" spellcheck="false">
+    <input class="st-input" id="vault-token" type="password" placeholder="${vaultConf() ? "token saved — paste a new one to replace" : "GitHub token (Contents: read-only)"}" autocomplete="off">
+    <div class="st-actions">
+      <button class="open-btn" data-act="vault-save">Save and sync</button>
+      ${vaultConf() ? `<button class="open-btn ghost" data-act="vault-forget">Forget repository</button>` : ""}
+    </div>
+    <p class="st-note">Audio and PDFs still come from Google Drive.</p>
+    <label class="st-label">Progress (plan ticks, listening, card reviews)</label>
+    <input class="st-input" id="progress-device" placeholder="device name" value="${esc(cleanDevice(deviceName()))}" autocomplete="off" spellcheck="false" aria-label="Device name">
+    <label class="st-check"><input type="checkbox" data-act="progress-toggle" ${localStorage.getItem("progress:write") === "1" ? "checked" : ""} ${vaultConf() ? "" : "disabled"}> Save progress to git as <code>${esc(progressFolder())}/${esc(cleanDevice(deviceName()))}.md</code></label>
+    <p class="st-note">Needs a token with Contents: <b>Read and write</b>. Reader writes only that one file. ${esc(progressLine())}</p>
+    ${progressOn() ? `<div class="st-actions"><button class="open-btn ghost" data-act="progress-save">Save progress now</button></div>` : ""}
+    <label class="st-label">Running code</label>
+    <p class="st-note">Python and JavaScript run on this device. Time limit per run:</p>
+    <div class="chip-row st-wrap">${[5, 10, 30].map((n) => `<button class="chip ${runLimit() === n * 1000 ? "on" : ""}" data-runlimit="${n}">${n} s</button>`).join("")}</div>
+    <p class="st-note">Java and Rust run on the Mac runner (same Wi-Fi). Start it with a token, see the practice README.</p>
+    <input class="st-input" id="runner-url" placeholder="http://<Mac address>:8778" value="${esc(remoteConf()?.url || "")}" autocomplete="off" spellcheck="false" aria-label="Mac runner address">
+    <input class="st-input" id="runner-token" type="password" placeholder="${remoteConf() ? "token saved — paste a new one to replace" : "runner token"}" autocomplete="off" aria-label="Mac runner token">
+    <div class="st-actions"><button class="open-btn ghost" data-act="runner-test">Save and test</button>${remoteConf() ? `<button class="open-btn ghost" data-act="runner-forget">Forget runner</button>` : ""}</div>
+    <div class="st-actions">
+      <button class="open-btn" data-act="refresh">${vaultConf() ? "Sync now" : "Reload library from Drive"}</button>
+      <button class="open-btn ghost" data-act="connect">${driveConnected() ? "Reconnect Drive" : "Connect Drive"}</button>
+      <label class="open-btn ghost">Load library file…<input type="file" accept=".gz,.json" data-act="file" hidden></label>
+    </div>
+    <p class="st-note">${lib ? `${lib.version === 2 ? "Synced" : "Library built"} ${new Date(lib.built * 1000).toLocaleString()} · ${lib.chapters.length} chapters · ${lib.notes.length} notes` : "No library loaded."}</p>`;
+  $("#study-sheet").hidden = false;
+}
+
+// ---- events ---------------------------------------------------------------------------
+async function connect() {
+  try {
+    await driveConnect();
+    statusLine = await refreshLibrary(true);
+  } catch (e: any) {
+    statusLine = e?.message || String(e);
+  }
+  $("#study-sheet").hidden = true;
+  renderHome();
+}
+
+async function onClick(e: MouseEvent) {
+  const el = (e.target as HTMLElement).closest<HTMLElement>(
+    "[data-act],[data-problem],[data-runlang],[data-runlimit],[data-tick],[data-plan-block],[data-area],[data-review],[data-grade],.mmd,[data-chapter],[data-note],[data-page],[data-folder],[data-play],[data-get],[data-rm],[data-seek],[data-sidnote],[data-edition],[data-voice],[data-upnext],[data-setvoice],a.wl",
+  );
+  if (!el) return;
+  const d = el.dataset;
+  if (el.matches("a.wl")) {
+    e.preventDefault();
+    if (!d.note && d.h) {
+      const t = findHeading($("#study-note-body"), d.h);
+      t?.scrollIntoView({ block: "start" });
+      if (t) flash(t);
+    } else openNote(d.note!, { heading: d.h || undefined });
+    return;
+  }
+  if (d.sidnote !== undefined) {
+    e.stopPropagation();
+    if (d.sidnote) openNote(d.sidnote, { sid: d.sid });
+    return;
+  }
+  if (el.classList.contains("mmd")) return openDiagram(el);
+  if (d.area !== undefined) {
+    area = d.area;
+    localStorage.setItem("study:area", area);
+    notesFolder = as_folder(area);
+    return renderHome();
+  }
+  if (d.review) return startReview(d.review === "*" ? cardsInArea() : cardsInArea().filter((c) => c.deck === d.review), d.review === "*" ? "Review" : DECK_NAME(d.review));
+  if (d.grade) return gradeCard(d.grade as Grade);
+  if (d.tick) return toggleTick(d.tick);
+  if (d.planBlock) {
+    if (openBlocks.has(d.planBlock)) openBlocks.delete(d.planBlock);
+    else openBlocks.add(d.planBlock);
+    return redrawKeepingFocus(`[data-plan-block="${d.planBlock}"]`);
+  }
+  if (d.act === "progress-save") {
+    const msg = await saveProgress(true);
+    toast(msg);
+    if (!$("#study-sheet").hidden) openSheet();
+    return renderHome();
+  }
+  if (d.act === "reveal") {
+    revealed = true;
+    return renderReview();
+  }
+  if (d.act === "review-close") return void studyBack();
+  if (d.act === "note-practice" && noteOpen) return openProblems(noteOpen.title, problemsNote.get(noteOpen.path) || []);
+  if (d.problem) return openProblem(d.problem);
+  if (d.runlang && problemOpen) {
+    runLang = d.runlang as RunLang;
+    localStorage.setItem("practice:lang", runLang);
+    if (runLang === "python") warmPython().catch(() => {});
+    await paintRunner(problemOpen);
+    return document.querySelector<HTMLElement>(`[data-runlang="${runLang}"]`)?.focus();
+  }
+  if (d.act === "run-code") return void runCode();
+  if (d.act === "code-reset" && problemOpen) {
+    localStorage.removeItem(draftKey(problemOpen.id, runLang));
+    setEditorCode(startCode(problemOpen, runLang));
+    return toast("Code reset");
+  }
+  if (d.act === "code-solution" && problemOpen) {
+    const sols = problemOpen.solutions.filter((s) => s.lang === runLang);
+    if (!sols.length) return;
+    const cur = editorCode();
+    const i = (sols.findIndex((s) => s.code === cur) + 1) % sols.length; // each press loads the next one
+    setEditorCode(sols[i].code);
+    return toast(`Loaded: ${sols[i].name}`);
+  }
+  if (d.act === "runner-test") {
+    const url = ($("#runner-url") as unknown as HTMLInputElement).value.trim();
+    const token = ($("#runner-token") as unknown as HTMLInputElement).value.trim() || remoteConf()?.token || "";
+    if (!/^https?:\/\/[^\s/]+(:\d+)?\/?$/.test(url) || !token) return toast("Enter the runner address (http://<Mac>:8778) and its token.");
+    localStorage.setItem("practice:remote", JSON.stringify({ url, token }));
+    const info = await remoteInfo({ url, token });
+    toast(info.ok ? `Mac runner OK: ${(info.langs || []).join(", ")}` : info.message || "Not reachable");
+    return openSheet();
+  }
+  if (d.act === "runner-forget") {
+    localStorage.removeItem("practice:remote");
+    return openSheet();
+  }
+  if (d.runlimit) {
+    localStorage.setItem("practice:limit", d.runlimit);
+    return openSheet();
+  }
+  if (d.act === "note-cards" && noteOpen) return startReview(cardsByNote.get(noteOpen.path) || [], noteOpen.title);
+  if (d.act === "connect") return void connect();
+  if (d.act === "vault-save") {
+    const repo = ($("#vault-repo") as unknown as HTMLInputElement).value.trim().replace(/^https:\/\/github\.com\//, "").replace(/\.git$/, "");
+    const branch = ($("#vault-branch") as unknown as HTMLInputElement).value.trim() || "main";
+    const token = ($("#vault-token") as unknown as HTMLInputElement).value.trim() || vaultConf()?.token || "";
+    if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !token) return toast("Enter owner/repository and a token.");
+    setVaultConf({ repo, branch, token });
+    $("#study-sheet").hidden = true;
+    statusLine = "Syncing notes from git…";
+    renderHome();
+    try {
+      statusLine = await refreshLibrary(true);
+    } catch (err: any) {
+      statusLine = err?.message || String(err);
+    }
+    return renderHome();
+  }
+  if (d.act === "vault-forget") {
+    await forgetVault();
+    lib = null;
+    await loadCachedLibrary();
+    $("#study-sheet").hidden = true;
+    statusLine = "Repository forgotten.";
+    return renderHome();
+  }
+  if (d.act === "refresh") {
+    statusLine = "Loading…";
+    renderHome();
+    try {
+      statusLine = await refreshLibrary(true);
+    } catch (err: any) {
+      statusLine = err?.message || String(err);
+    }
+    $("#study-sheet").hidden = true;
+    return renderHome();
+  }
+  if (d.act === "rules") {
+    statusLine = (await runRules(true)) || "";
+    return renderHome();
+  }
+  if (d.chapter) return openChapter(d.chapter);
+  if (d.folder !== undefined && !d.note) {
+    notesFolder = d.folder;
+    return renderHome();
+  }
+  if (d.note) return openNote(d.note, { heading: d.h || undefined, sid: d.sid, find: d.find });
+  if (d.page) return openPage(d.page);
+  if (d.play) {
+    const info = trackIndex.get(d.play);
+    if (info) await play(info.track, info.chapter).catch((err) => toast(String(err?.message || err)));
+    return rerender();
+  }
+  if (d.get) {
+    const info = trackIndex.get(d.get);
+    if (info) download(info.track, true).catch((err) => toast(String(err?.message || err)));
+    return rerender();
+  }
+  if (d.rm) {
+    await removeDownload(d.rm);
+    return rerender();
+  }
+  if (d.seek) {
+    const t = Number(d.t);
+    if (now?.track.id === d.seek) cmd("seek", t);
+    else {
+      const info = trackIndex.get(d.seek);
+      if (info) await play(info.track, info.chapter, t).catch((err) => toast(String(err?.message || err)));
+    }
+    return;
+  }
+  if (d.edition) {
+    chosen[openChapterKey!] = { ...chosen[openChapterKey!], edition: d.edition };
+    return renderChapter();
+  }
+  if (d.voice) {
+    chosen[openChapterKey!] = { ...chosen[openChapterKey!], voice: d.voice };
+    return renderChapter();
+  }
+  if (d.upnext) {
+    const i = st.upNext.indexOf(d.upnext);
+    if (i >= 0) st.upNext.splice(i, 1);
+    else st.upNext.push(d.upnext);
+    saveSt();
+    void runRules();
+    return renderChapter();
+  }
+  if (d.setvoice) {
+    cfg.voice = d.setvoice;
+    saveCfg();
+    openSheet();
+    void runRules();
+  }
+}
+
+function as_folder(a: string): string {
+  return areas().find((x) => x.id === a)?.folder || "";
+}
+
+// Keys for the review screen (keyboard, TV remote): space/enter shows the answer, 1–4 grade.
+function onKey(e: KeyboardEvent) {
+  if (stack[stack.length - 1] !== "review" || e.target instanceof HTMLInputElement) return;
+  if (!revealed && (e.key === " " || e.key === "Enter")) {
+    e.preventDefault();
+    revealed = true;
+    renderReview();
+  } else if (revealed && /^[1-4]$/.test(e.key)) {
+    e.preventDefault();
+    gradeCard((["again", "hard", "good", "easy"] as Grade[])[+e.key - 1]);
+  }
+}
+
+export function initStudy() {
+  window.addEventListener("keydown", onKey);
+  const root = $("#study-root");
+  root.addEventListener("click", (e) => void onClick(e as MouseEvent));
+  root.addEventListener("change", async (e) => {
+    const inp = e.target as HTMLInputElement;
+    if (inp.dataset.act === "file" && inp.files?.[0]) {
+      try {
+        await loadLibraryFile(inp.files[0]);
+        statusLine = "Library loaded from file.";
+      } catch (err: any) {
+        statusLine = err?.message || String(err);
+      }
+      $("#study-sheet").hidden = true;
+      renderHome();
+      return;
+    }
+    if (inp.dataset.act === "progress-toggle") {
+      localStorage.setItem("progress:write", inp.checked ? "1" : "0");
+      if (inp.checked) {
+        const msg = await saveProgress(true);
+        toast(msg);
+      }
+      openSheet();
+      return;
+    }
+    if (inp.id === "progress-device") {
+      const name = cleanDevice(inp.value);
+      if (name !== cleanDevice(deviceName())) {
+        setDeviceName(name);
+        localStorage.removeItem("progress:last"); // new file name: write it next time
+        localStorage.removeItem("progress:savedAt");
+      }
+      openSheet();
+      return;
+    }
+    const k = inp.dataset.set as keyof StudySettings | undefined;
+    if (!k) return;
+    (cfg as any)[k] = inp.type === "checkbox" ? inp.checked : Number(inp.value);
+    saveCfg();
+    openSheet();
+    void runRules();
+  });
+  root.addEventListener("input", (e) => {
+    const inp = e.target as HTMLInputElement;
+    const k = inp.dataset.set;
+    if (k && inp.type === "range") {
+      const lbl = inp.previousElementSibling?.querySelector("b");
+      const v = Number(inp.value);
+      if (lbl) lbl.textContent = k === "capMB" ? mb(v * 1e6) : String(v);
+    }
+  });
+  for (const b of document.querySelectorAll<HTMLElement>("#study-tabs button"))
+    b.addEventListener("click", () => {
+      tab = b.dataset.tab as typeof tab;
+      localStorage.setItem("study:tab", tab);
+      $<HTMLInputElement>("#study-q").value = "";
+      renderHome();
+    });
+  let qt = 0;
+  $("#study-q").addEventListener("input", () => {
+    clearTimeout(qt);
+    qt = window.setTimeout(renderHome, 200);
+  });
+  for (const id of ["#study-back", "#study-chapter-back", "#study-note-back", "#study-page-back", "#study-review-back", "#study-problems-back", "#study-problem-back"])
+    $(id).addEventListener("click", () => studyBack());
+  $("#study-gear").addEventListener("click", openSheet);
+  $("#study-sheet").addEventListener("click", (e) => {
+    if (e.target === $("#study-sheet")) $("#study-sheet").hidden = true;
+  });
+  $("#study-follow").addEventListener("click", () => {
+    follow = !follow;
+    lastFollowed = "";
+    paintFollow();
+    followAudio();
+  });
+
+  // mini player
+  $("#sp-play").addEventListener("click", () => cmd("toggle"));
+  $("#sp-back").addEventListener("click", () => cmd("skip", -30));
+  $("#sp-fwd").addEventListener("click", () => cmd("skip", 30));
+  $("#sp-prev").addEventListener("click", () => jumpMark(-1));
+  $("#sp-next").addEventListener("click", () => jumpMark(1));
+  $("#sp-rate").addEventListener("click", () => {
+    const rates = [0.75, 1, 1.25, 1.5, 1.75, 2];
+    cfg.rate = rates[(rates.indexOf(cfg.rate) + 1) % rates.length] || 1;
+    saveCfg();
+    cmd("rate", cfg.rate);
+    paintPlayer();
+  });
+  $("#sp-note").addEventListener("click", () => {
+    if (!now) return;
+    if (!stack.length) {
+      void openStudy();
+    }
+    const i = markAt(now.track, now.pos);
+    const sid = i >= 0 ? now.track.marks[i].id : undefined;
+    if (now.chapter.note) openNote(now.chapter.note, { sid, heading: now.chapter.heading || undefined });
+    else openChapter(now.chapter.key);
+  });
+  $("#sp-info").addEventListener("click", () => {
+    if (!now) return;
+    if (!stack.length) void openStudy().then(() => openChapter(now!.chapter.key));
+    else openChapter(now.chapter.key);
+  });
+  const seek = $<HTMLInputElement>("#sp-seek");
+  seek.addEventListener("input", () => {
+    seeking = true;
+    $("#sp-time").textContent = `${fmt(Number(seek.value))} / ${fmt(now?.dur || 0)}`;
+  });
+  seek.addEventListener("change", () => {
+    seeking = false;
+    cmd("seek", Number(seek.value));
+  });
+
+  // keep positions + rules fresh when the app comes back
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      mergeNativePositions();
+      void reconcileDownloads().then(rerender);
+    } else {
+      savePos();
+      if (progDirty && progressOn()) void saveProgress();
+    }
+  });
+  window.addEventListener("pagehide", () => savePos());
+
+  // Android: the native player may already be playing (e.g. started from the car)
+  void loadCachedLibrary().then(async () => {
+    mergeNativePositions();
+    await reconcileDownloads();
+    pushCatalog();
+    if (isNative()) {
+      try {
+        const s = N().studyCurrent?.();
+        if (s) window.dispatchEvent(new CustomEvent("study-state", { detail: s }));
+      } catch {
+        /* ignore */
+      }
+    }
+    // dev only: ?studyLib=<url> loads a library file served by Vite
+    const dev = (import.meta as any).env?.DEV;
+    const libUrl = dev ? new URLSearchParams(location.search).get("studyLib") : null;
+    if (libUrl) {
+      const r = await fetch(libUrl);
+      const l = parseLibrary(new Uint8Array(await r.arrayBuffer()));
+      await storeLibrary(l, { modifiedTime: "dev" });
+    }
+    if (localStorage.getItem("study:open")) void openStudy();
+  });
+}
+
+// For tests / the console.
+(window as any).__study = { planDownloads, wantedChapters, pickTrack, saveProgress, get lib() { return lib; }, get plans() { return plans; }, get problems() { return problems; }, get problemsNote() { return problemsNote; }, get problemOpen() { return problemOpen; } };

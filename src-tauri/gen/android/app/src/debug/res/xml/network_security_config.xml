@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug builds only (replaces main/res/xml/network_security_config.xml): plain HTTP everywhere, as before,
+     so `tauri android dev` can load the dev server from the Mac. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

@@ -1,7 +1,19 @@
 package com.balaji.reader
 
+import android.Manifest
 import android.app.PictureInPictureParams
+import android.content.ComponentName
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Handler
+import android.os.Looper
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
+import androidx.media3.common.MediaItem
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.MoreExecutors
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -72,7 +84,71 @@ class MainActivity : TauriActivity() {
   override fun onDestroy() {
     tts?.shutdown()
     tts = null
+    controllerFuture?.let { MediaController.releaseFuture(it) }
+    controllerFuture = null
+    controller = null
     super.onDestroy()
+  }
+
+  // ---- Study player (StudyService) -------------------------------------------
+  private var controllerFuture: ListenableFuture<MediaController>? = null
+  @Volatile private var controller: MediaController? = null
+  private val ui = Handler(Looper.getMainLooper())
+
+  private fun withController(fn: (MediaController) -> Unit) {
+    ui.post {
+      controller?.let { fn(it); return@post }
+      val future = controllerFuture ?: MediaController.Builder(
+        this, SessionToken(this, ComponentName(this, StudyService::class.java)),
+      ).buildAsync().also { controllerFuture = it }
+      future.addListener({
+        runCatching { future.get() }.getOrNull()?.let { c ->
+          controller = c
+          fn(c)
+        }
+      }, MoreExecutors.directExecutor())
+    }
+  }
+
+  private fun studyStateJson(): String? {
+    val c = controller ?: return null
+    val mid = c.currentMediaItem?.mediaId ?: return null
+    if (!mid.startsWith("tr:")) return null
+    val id = mid.removePrefix("tr:").substringBefore('#')
+    val meta = StudyStore.meta(this, id) ?: return null
+    val pos = StudyStore.partStart(meta, c.currentMediaItemIndex) + c.currentPosition / 1000.0
+    return JSONObject()
+      .put("id", id).put("pos", pos).put("dur", meta.optDouble("duration", 0.0))
+      .put("playing", c.isPlaying).put("rate", c.playbackParameters.speed.toDouble())
+      .toString()
+  }
+
+  // push the player state to the web layer once a second while visible
+  private val stateLoop = object : Runnable {
+    override fun run() {
+      studyStateJson()?.let { dispatchTts("study-state", it) }
+      ui.postDelayed(this, 1000)
+    }
+  }
+
+  override fun onResume() {
+    super.onResume()
+    if (controller != null || StudyStore.lastTrack(this) != null) withController { }
+    ui.removeCallbacks(stateLoop)
+    ui.post(stateLoop)
+  }
+
+  override fun onPause() {
+    ui.removeCallbacks(stateLoop)
+    super.onPause()
+  }
+
+  private fun askNotificationPermission() {
+    if (Build.VERSION.SDK_INT >= 33 &&
+      ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+    ) {
+      ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 4202)
+    }
   }
 
   // Called when the WebView is created — register the JS bridge BEFORE the page
@@ -148,6 +224,80 @@ class MainActivity : TauriActivity() {
   }
 
   inner class Bridge {
+    // --- Study library: native files, player and Android Auto ---
+    @JavascriptInterface
+    fun studyAvailable(): Boolean = true
+
+    @JavascriptInterface
+    fun studyDownload(id: String, token: String, name: String) {
+      StudyStore.download(this@MainActivity, id, token) { json -> dispatchTts("study-dl", json) }
+    }
+
+    @JavascriptInterface
+    fun studyCancel(id: String) = StudyStore.cancel(id)
+
+    @JavascriptInterface
+    fun studyDelete(id: String) {
+      StudyStore.delete(this@MainActivity, id)
+    }
+
+    @JavascriptInterface
+    fun studyFiles(): String = StudyStore.files(this@MainActivity).toString()
+
+    @JavascriptInterface
+    fun studyOnWifi(): Boolean = StudyStore.onWifi(this@MainActivity)
+
+    @JavascriptInterface
+    fun studyPositions(): String = StudyStore.positions(this@MainActivity).toString()
+
+    @JavascriptInterface
+    fun studySaveCatalog(json: String) {
+      runCatching { StudyStore.saveCatalog(this@MainActivity, json) }
+    }
+
+    @JavascriptInterface
+    fun studyCurrent(): String? = studyStateJson()
+
+    @JavascriptInterface
+    fun studyPlay(json: String) {
+      val meta = runCatching { JSONObject(json) }.getOrNull() ?: return
+      StudyStore.saveMeta(this@MainActivity, meta)
+      val rate = meta.optDouble("rate", 1.0).toFloat()
+      StudyStore.saveRate(this@MainActivity, rate)
+      runOnUiThread { askNotificationPermission() }
+      val start = meta.optDouble("start", 0.0)
+      withController { c ->
+        c.setMediaItem(MediaItem.Builder().setMediaId("tr:${meta.getString("id")}@$start").build())
+        c.setPlaybackSpeed(rate)
+        c.prepare()
+        c.play()
+      }
+    }
+
+    @JavascriptInterface
+    fun studyCommand(cmd: String, arg: String) {
+      withController { c ->
+        val id = c.currentMediaItem?.mediaId?.removePrefix("tr:")?.substringBefore('#') ?: return@withController
+        val meta = StudyStore.meta(this@MainActivity, id) ?: return@withController
+        val global = StudyStore.partStart(meta, c.currentMediaItemIndex) + c.currentPosition / 1000.0
+        val seekTo = { sec: Double ->
+          val (i, off) = StudyStore.locate(meta, sec.coerceAtLeast(0.0))
+          c.seekTo(i, off)
+        }
+        when (cmd) {
+          "toggle" -> if (c.isPlaying) c.pause() else c.play()
+          "seek" -> seekTo(arg.toDoubleOrNull() ?: 0.0)
+          "skip" -> seekTo(global + (arg.toDoubleOrNull() ?: 0.0))
+          "rate" -> {
+            val r = arg.toFloatOrNull() ?: 1f
+            c.setPlaybackSpeed(r)
+            StudyStore.saveRate(this@MainActivity, r)
+          }
+          "stop" -> c.stop()
+        }
+      }
+    }
+
     // Pick a folder of audio files (Storage Access Framework).
     @JavascriptInterface
     fun pickAudioFolder() {

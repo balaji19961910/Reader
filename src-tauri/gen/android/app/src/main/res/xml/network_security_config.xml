@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Plain HTTP only to the Mac runner on the local network, reached by its Bonjour name (http://<name>.local:8778).
+     Every other host stays HTTPS-only. Debug builds allow plain HTTP everywhere (build.gradle.kts). -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="true">local</domain>
+    </domain-config>
+</network-security-config>

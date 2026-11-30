@@ -124,6 +124,7 @@ struct OauthTokens {
     access_token: String,
     refresh_token: Option<String>,
     expires_in: i64,
+    scope: Option<String>,
 }
 
 #[cfg(desktop)]
@@ -162,6 +163,7 @@ fn token_request(token_url: &str, form: &[(&str, &str)]) -> Result<OauthTokens, 
         access_token: json["access_token"].as_str().unwrap_or("").to_string(),
         refresh_token: json["refresh_token"].as_str().map(|s| s.to_string()),
         expires_in: json["expires_in"].as_i64().unwrap_or(3600),
+        scope: json["scope"].as_str().map(|s| s.to_string()),
     })
 }
 

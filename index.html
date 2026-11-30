@@ -53,6 +53,9 @@
           <button id="btn-sync" class="icon-btn" title="Sync library" aria-label="Sync library">
             <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46A7.93 7.93 0 0 0 20 12c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74A7.93 7.93 0 0 0 4 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z"/></svg>
           </button>
+          <button id="btn-study" class="icon-btn" title="Study library" aria-label="Study library">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3 1 9l11 6 9-4.91V17h2V9L12 3zm-6.82 9.18v4L12 20l6.82-3.82v-4L12 16l-6.82-3.82z"/></svg>
+          </button>
           <button id="btn-help" class="icon-btn" title="Help &amp; guide" aria-label="Help">
             <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M11 18h2v-2h-2v2zm1-16C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm0-14c-2.21 0-4 1.79-4 4h2c0-1.1.9-2 2-2s2 .9 2 2c0 2-3 1.75-3 5h2c0-2.25 3-2.5 3-5 0-2.21-1.79-4-4-4z"/></svg>
           </button>
@@ -388,6 +391,98 @@
       </details>
     </section>
 
+
+    <!-- Study library (study.ts) -->
+    <div id="study-root">
+      <section id="study-home" class="st-screen">
+        <div class="overlay-head">
+          <button id="study-back" class="icon-btn" title="Back"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20z"/></svg></button>
+          <h2>Study</h2>
+          <button id="study-gear" class="icon-btn" title="Study settings"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M19.14 12.94a7.07 7.07 0 0 0 0-1.88l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7 7 0 0 0-1.63-.94l-.36-2.54A.5.5 0 0 0 13.9 2h-3.8a.5.5 0 0 0-.49.42l-.36 2.54c-.59.24-1.13.56-1.63.94l-2.39-.96a.5.5 0 0 0-.6.22L2.71 8.48a.5.5 0 0 0 .12.64l2.03 1.58a7.07 7.07 0 0 0 0 1.88l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32c.13.22.39.3.6.22l2.39-.96c.5.38 1.04.7 1.63.94l.36 2.54c.05.24.25.42.49.42h3.8c.24 0 .45-.18.49-.42l.36-2.54c.59-.24 1.13-.56 1.63-.94l2.39.96c.22.08.47 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58zM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7z"/></svg></button>
+        </div>
+        <input id="study-q" class="search-input" type="search" placeholder="Search notes, chapters, IDs (pol2-06)…" />
+        <div id="study-areas" class="chip-row st-areas"></div>
+        <div id="study-tabs" class="chip-row">
+          <button class="chip" data-tab="plan">Plan</button>
+          <button class="chip" data-tab="chapters">Chapters</button>
+          <button class="chip" data-tab="notes">Notes</button>
+          <button class="chip" data-tab="review">Review</button>
+          <button class="chip" data-tab="downloads">On phone</button>
+        </div>
+        <p id="study-status" class="st-note"></p>
+        <div id="study-body" class="st-body"></div>
+      </section>
+      <section id="study-chapter" class="st-screen">
+        <div class="overlay-head">
+          <button id="study-chapter-back" class="icon-btn" title="Back"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20z"/></svg></button>
+          <h2 id="study-chapter-title" class="st-title"></h2>
+          <span style="width:40px"></span>
+        </div>
+        <div id="study-chapter-body" class="st-body"></div>
+      </section>
+      <section id="study-note" class="st-screen">
+        <div class="overlay-head">
+          <button id="study-note-back" class="icon-btn" title="Back"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20z"/></svg></button>
+          <h2 id="study-note-title" class="st-title"></h2>
+          <button id="study-note-cards" class="chip" data-act="note-cards" title="Review this note's flashcards" hidden></button>
+          <button id="study-note-practice" class="chip" data-act="note-practice" title="Practice problems for this topic" hidden></button>
+          <button id="study-follow" class="chip" title="Scroll with the audio" hidden>Follow audio</button>
+        </div>
+        <article id="study-note-body" class="st-body st-note-body"></article>
+      </section>
+      <section id="study-page" class="st-screen">
+        <div class="overlay-head">
+          <button id="study-page-back" class="icon-btn" title="Back"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20z"/></svg></button>
+          <h2 id="study-page-title" class="st-title"></h2>
+          <span style="width:40px"></span>
+        </div>
+        <iframe id="study-page-frame" class="st-frame" sandbox="allow-scripts allow-popups"></iframe>
+      </section>
+      <section id="study-problems" class="st-screen">
+        <div class="overlay-head">
+          <button id="study-problems-back" class="icon-btn" title="Back"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20z"/></svg></button>
+          <h2 id="study-problems-title" class="st-title">Practice</h2>
+          <span style="width:40px"></span>
+        </div>
+        <div id="study-problems-body" class="st-body"></div>
+      </section>
+      <section id="study-problem" class="st-screen">
+        <div class="overlay-head">
+          <button id="study-problem-back" class="icon-btn" title="Back"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20z"/></svg></button>
+          <h2 id="study-problem-title" class="st-title"></h2>
+          <span style="width:40px"></span>
+        </div>
+        <article id="study-problem-body" class="st-body st-note-body"></article>
+      </section>
+      <section id="study-review" class="st-screen">
+        <div class="overlay-head">
+          <button id="study-review-back" class="icon-btn" title="Back"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20z"/></svg></button>
+          <h2 id="study-review-title" class="st-title">Review</h2>
+          <span style="width:40px"></span>
+        </div>
+        <div id="study-review-body" class="st-body fc-body"></div>
+      </section>
+      <div id="study-sheet" class="sheet-backdrop" hidden>
+        <div id="study-sheet-body" class="speed-sheet st-sheet" role="dialog" aria-label="Study settings"></div>
+      </div>
+      <div id="study-player" hidden>
+        <input id="sp-seek" type="range" min="0" max="1" step="1" value="0" />
+        <div class="sp-row">
+          <button id="sp-info" class="sp-text"><span id="sp-title"></span><span id="sp-sub"></span></button>
+          <span id="sp-time"></span>
+        </div>
+        <div class="sp-row sp-controls">
+          <button id="sp-prev" class="icon-btn" title="Previous part"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg></button>
+          <button id="sp-back" class="icon-btn" title="Back 30 s"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 5V1L7 6l5 5V7a6 6 0 1 1-6 6H4a8 8 0 1 0 8-8z"/></svg></button>
+          <button id="sp-play" class="icon-btn sp-main" title="Play / pause"></button>
+          <button id="sp-fwd" class="icon-btn" title="Forward 30 s"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 5V1l5 5-5 5V7a6 6 0 1 0 6 6h2a8 8 0 1 1-8-8z"/></svg></button>
+          <button id="sp-next" class="icon-btn" title="Next part"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg></button>
+          <button id="sp-rate" class="chip">1×</button>
+          <button id="sp-note" class="icon-btn" title="Open the note here"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"/></svg></button>
+        </div>
+      </div>
+      <div id="study-toast" hidden></div>
+    </div>
     <div id="scrim"></div>
 
     <!-- Floating sync indicator (shows the file syncing + % + bar, anywhere) -->

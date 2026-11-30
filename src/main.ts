@@ -54,6 +54,7 @@ import {
   type SyncItem,
 } from "./cloud";
 import { registerGoogleDrive } from "./gdrive";
+import { initStudy, openStudy, studyBack } from "./study";
 import {
   destroyCode,
   getCode,
@@ -3816,6 +3817,7 @@ function openSheet(): HTMLElement | null {
 // folder → (at the library root) signal the caller it's safe to exit.
 // Returns false only when there's nothing left to go back to.
 function handleBack(): boolean {
+  if (studyBack()) return true;
   const sheet = openSheet();
   if (sheet) {
     sheet.hidden = true;
@@ -4397,6 +4399,13 @@ function wireUi() {
 
   wireSync();
   wireCodeView();
+  initStudy();
+  $("#btn-study").addEventListener("click", () => void openStudy());
+  // a study track started → stop the book's audiobook / read-aloud
+  window.addEventListener("study-play", () => {
+    stopAudio();
+    stopTTS();
+  });
   wireLibraryClipboard();
 
   // Back navigation: Esc on desktop/web, Android hardware back (via native bridge)

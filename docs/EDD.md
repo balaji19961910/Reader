@@ -107,6 +107,9 @@ Two stores, one direction each:
 | Mac runner | `whatnext/practice/server.py` (`RemoteHandler`) | Opt-in second listener (port 8778) when `PRACTICE_REMOTE_TOKEN` is set: only `GET /api/remote/info` and `POST /api/remote/run`, Bearer token compared in constant time, never saves code or history |
 | Sources and setup | `src/study.ts` `applySources`, `setupCard` | Reads `.reader/config.json` `sources`; points book sync at `Reader/Books`; one **Set up** card for what is missing |
 | Device file lists | `src/devices.ts` | `.reader/devices/<name>.json` (ids, names, sizes; no paths); location marks in the Library |
+| Local folders | `src/localSources.ts` + native pickers | Folders of books on this device (kept on the device, never in git); listed in the Library, read on demand |
+| Note look | `src/noteLook.ts`, `src/fonts.ts` | Note and code fonts, text size, six colour schemes, highlight.js (loaded on demand, 18 languages), Copy on code blocks, Outline of headings |
+| Voices and versions | `src/audioVariants.ts` | Kind, voice and version of a chapter's tracks; the per-chapter pick (`study:chosen`); moving to another track at the same part (subtopic id, then title, then share of the track) |
 | Same-Wi-Fi sync | `src/lan.ts`, `src-tauri/src/lan.rs`, `LanServer.kt` | Pairing, signed requests, chunked book copy, offline vault and progress from paired devices ([SYNC-DESIGN.md](SYNC-DESIGN.md) §7) |
 | Tracker import | `whatnext/tools/learntrack-import/import.mjs` | One-way copy of the study-tracker materials into the vault: Reading Plan note, Holidays note, study pages with their pictures inside them |
 | Native audio | `StudyStore.kt`, `StudyService.kt`, `MainActivity.kt` | Downloads with a Bearer token; Media3 ExoPlayer in a `MediaLibraryService`; Android Auto browse tree; positions in SharedPreferences |

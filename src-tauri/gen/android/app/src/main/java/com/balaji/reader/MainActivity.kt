@@ -40,6 +40,8 @@ class MainActivity : TauriActivity() {
   @Volatile private var pendingFile: String? = null
   private var webView: WebView? = null
   private val REQ_AUDIO_FOLDER = 4201
+  private val REQ_BOOK_FOLDER = 4205 // a folder of books on this phone (Library → Add folder)
+  private val BOOK_EXTS = setOf("epub", "pdf", "mobi", "azw", "azw3", "cbz", "txt", "md", "fb2")
 
   // Android WebView lacks the Web Speech API, so TTS uses the native engine.
   private var tts: TextToSpeech? = null
@@ -191,6 +193,14 @@ class MainActivity : TauriActivity() {
   @Deprecated("deprecated")
   override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
     super.onActivityResult(requestCode, resultCode, data)
+    if (requestCode == REQ_BOOK_FOLDER && resultCode == RESULT_OK) {
+      val tree = data?.data ?: return
+      // keep read access after a restart; the page stores the folder's uri (device-local, never in git)
+      try { contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
+      val label = DocumentFile.fromTreeUri(this, tree)?.name ?: "Folder"
+      dispatchTts("book-folder", JSONObject().put("uri", tree.toString()).put("label", label).toString())
+      return
+    }
     if (requestCode != REQ_AUDIO_FOLDER || resultCode != RESULT_OK) return
     val tree = data?.data ?: return
     Thread {
@@ -233,6 +243,57 @@ class MainActivity : TauriActivity() {
 
     @JavascriptInterface
     fun lanStop() = lan.stop()
+
+    // ---- book folders on this phone (Storage Access Framework) ----
+    @JavascriptInterface
+    fun pickBookFolder() {
+      runOnUiThread {
+        try {
+          startActivityForResult(
+            Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION),
+            REQ_BOOK_FOLDER,
+          )
+        } catch (e: Exception) { e.printStackTrace() }
+      }
+    }
+
+    /** Books in a picked folder (two levels deep), answered as a "book-folder-list" event. */
+    @JavascriptInterface
+    fun listBookFolder(treeUri: String) {
+      Thread {
+        val out = JSONObject().put("uri", treeUri)
+        try {
+          val root = DocumentFile.fromTreeUri(this@MainActivity, Uri.parse(treeUri)) ?: throw Exception("no access")
+          val arr = JSONArray()
+          fun walk(d: DocumentFile, prefix: String, depth: Int) {
+            for (f in d.listFiles()) {
+              val name = f.name ?: continue
+              if (f.isDirectory && depth < 2) walk(f, "$prefix$name/", depth + 1)
+              else if (f.isFile && BOOK_EXTS.contains(name.substringAfterLast('.', "").lowercase()))
+                arr.put(JSONObject().put("name", name).put("rel", prefix + name).put("size", f.length()).put("modified", f.lastModified()).put("uri", f.uri.toString()))
+            }
+          }
+          walk(root, "", 0)
+          out.put("items", arr)
+        } catch (e: Exception) {
+          out.put("error", e.message ?: "cannot read the folder")
+        }
+        dispatchTts("book-folder-list", out.toString())
+      }.start()
+    }
+
+    /** Part of a file from a picked folder, as base64 (the page reads 4 MB at a time). */
+    @JavascriptInterface
+    fun readDocChunk(docUri: String, offset: Long, len: Int): String = try {
+      contentResolver.openInputStream(Uri.parse(docUri))?.use { inp ->
+        var skip = offset
+        while (skip > 0) { val n = inp.skip(skip); if (n <= 0) break; skip -= n }
+        val buf = ByteArray(len)
+        var got = 0
+        while (got < len) { val n = inp.read(buf, got, len - got); if (n < 0) break; got += n }
+        android.util.Base64.encodeToString(buf, 0, got, android.util.Base64.NO_WRAP)
+      } ?: ""
+    } catch (e: Exception) { "" }
 
     @JavascriptInterface
     fun lanRespond(id: Long, status: Int, type: String, bodyB64: String) = lan.respond(id, status, type, bodyB64)

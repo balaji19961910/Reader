@@ -1,3 +1,17 @@
+/* Reader: fallbacks for WebViews older than this pdf.js (the system WebView on many phones is Chrome 124). */
+(() => {
+  if (typeof Promise.try !== "function") Promise.try = function (fn, ...args) { return new Promise((resolve) => resolve(fn(...args))); };
+  if (typeof URL.parse !== "function") URL.parse = function (u, b) { try { return new URL(u, b); } catch { return null; } };
+  for (const C of [Map, WeakMap]) {
+    const p = C.prototype;
+    if (!p.getOrInsert) p.getOrInsert = function (k, v) { if (!this.has(k)) this.set(k, v); return this.get(k); };
+    if (!p.getOrInsertComputed) p.getOrInsertComputed = function (k, f) { if (!this.has(k)) this.set(k, f(k)); return this.get(k); };
+  }
+  const U = Uint8Array.prototype;
+  if (!U.toBase64) U.toBase64 = function () { let s = ""; for (let i = 0; i < this.length; i += 0x8000) s += String.fromCharCode.apply(null, this.subarray(i, i + 0x8000)); return btoa(s); };
+  if (!U.toHex) U.toHex = function () { let s = ""; for (const b of this) s += b.toString(16).padStart(2, "0"); return s; };
+  if (!Uint8Array.fromBase64) Uint8Array.fromBase64 = function (str) { const bin = atob(String(str).replace(/[-_]/g, (c) => (c === "-" ? "+" : "/"))); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; };
+})();
 /**
  * @licstart The following is the entire license notice for the
  * JavaScript code in this page

@@ -21,3 +21,13 @@ for (const f of FILES) {
   n++;
 }
 console.log(`pyodide: ${n ? `copied ${n} file(s)` : "up to date"} in public/pyodide`);
+
+// pdf.js character maps and standard fonts: folders, so they are served as static files (/pdfjs/…), not bundled
+import { cpSync } from "node:fs";
+const pdfSrc = join(root, "src", "foliate-js", "vendor", "pdfjs");
+for (const dir of ["cmaps", "standard_fonts"]) {
+  const to = join(root, "public", "pdfjs", dir);
+  if (!existsSync(to)) cpSync(join(pdfSrc, dir), to, { recursive: true });
+}
+console.log("pdfjs: cmaps and standard_fonts in public/pdfjs");
+

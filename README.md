@@ -47,6 +47,10 @@ PDFs, books (`Reader/Books`) and APKs, the plan, the practice problems. A **Set 
 missing. Devices on the same Wi-Fi can pair (⚙ → Devices on this Wi-Fi) to copy books and, without internet, sync notes
 and progress ([docs/SYNC-DESIGN.md](docs/SYNC-DESIGN.md)).
 
+In the Library, **＋ Add folder** shows the books in a folder on this Mac or phone (they stay where they are; each
+card says where a book is). Notes read like Obsidian: pick the text and code fonts, the size and a colour scheme in
+Study → ⚙ → Notes; code is syntax-highlighted with a Copy button, and **Outline** jumps between headings.
+
 The **Plan** tab shows today's reading from the vault's Reading Plan: the next chapter of each book and the pages
 a day that finish the month's block on time.
 

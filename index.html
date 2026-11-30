@@ -426,8 +426,10 @@
           <h2 id="study-note-title" class="st-title"></h2>
           <button id="study-note-cards" class="chip" data-act="note-cards" title="Review this note's flashcards" hidden></button>
           <button id="study-note-practice" class="chip" data-act="note-practice" title="Practice problems for this topic" hidden></button>
+          <button id="study-note-outline" class="chip" data-act="note-outline" title="Headings of this note" aria-expanded="false">Outline</button>
           <button id="study-follow" class="chip" title="Scroll with the audio" hidden>Follow audio</button>
         </div>
+        <nav id="study-note-toc" class="nl-toc" hidden aria-label="Outline"></nav>
         <article id="study-note-body" class="st-body st-note-body"></article>
       </section>
       <section id="study-page" class="st-screen">
@@ -477,6 +479,7 @@
           <button id="sp-play" class="icon-btn sp-main" title="Play / pause"></button>
           <button id="sp-fwd" class="icon-btn" title="Forward 30 s"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 5V1l5 5-5 5V7a6 6 0 1 0 6 6h2a8 8 0 1 1-8-8z"/></svg></button>
           <button id="sp-next" class="icon-btn" title="Next part"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg></button>
+          <button id="sp-voice" class="chip sp-voice" title="Voice and version" aria-label="Voice and version"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z"/></svg><span id="sp-voice-name"></span></button>
           <button id="sp-rate" class="chip">1×</button>
           <button id="sp-note" class="icon-btn" title="Open the note here"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"/></svg></button>
         </div>

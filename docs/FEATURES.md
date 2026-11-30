@@ -162,3 +162,25 @@ Versions follow `MAJOR.MINOR.PATCH` and are bumped automatically by
 No analytics, no ads, no tracking. The network is used only for what you turn on: Google
 Drive (book sync, Study audio) and the vault's GitHub repository (Study notes). All books,
 reading positions, bookmarks, highlights, review schedules and settings stay on the device.
+
+## Notes, fonts and folders (30 Nov 2026)
+
+- **Fonts:** iA Writer Quattro, IBM Plex Sans/Serif, Source Serif 4, Crimson Pro, EB Garamond, Noto Serif (regular,
+  italic, bold), plus JetBrains Mono, Fira Code and IBM Plex Mono for code; the text fonts are also in the book reader.
+  All SIL Open Font License (`src/fonts/licenses/`).
+- **Notes:** reading typography, six colour schemes (Auto, Paper, Sepia, Night, Nord, Solarized), syntax highlighting,
+  Copy buttons, Outline.
+- **Local folders:** add folders of books on the Mac or the phone; each book card shows where it is.
+
+
+## Voices and versions while listening (30 Nov 2026)
+
+- **Chapter page:** three rows of choices — *Listen to* (audiobook, spoken, exam focus, reversed, revision), *Voice*
+  (★ = your preferred voice, ✓ = on this device) and *Version* of that voice (v1/v2, normal speed, old names). The chapter
+  keeps its pick (per device), and the download rules fetch that pick.
+- **Player:** the 🎙 button opens *Voice and version* for the part you are on. Pick another voice or version and the
+  player carries on at the **same part** (matched by subtopic id such as `pol2-02`, else by title), at the same share of
+  that part. A track not on the device downloads while you keep listening, then the switch happens.
+- **PDFs on older phones:** pdf.js gets small fallbacks (`URL.parse`, `Map.getOrInsertComputed`,
+  `Uint8Array.toBase64/fromBase64/toHex`, `Promise.try`) so PDFs open on WebView 124.
+- Logic: `src/audioVariants.ts`; tests on the real media index: `node scripts/test-audio-variants.mts`.

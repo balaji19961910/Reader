@@ -22,9 +22,19 @@ import { openDiagram, prepareMermaid } from "./mermaidView";
 import { runQuery } from "./dataview";
 import { allSchedules, grade, isNew, mergeSchedules, next as nextSched, parseCards, queue as cardQueue, schedOf, type Card, type Grade } from "./flashcards";
 import { loadSyncSettings, saveSyncSettings } from "./cloud";
+import { SCHEMES, applyNoteLook, decorateCode, noteLook, outlineOf, setNoteLook } from "./noteLook";
+import { CODE_FONTS, NOTE_FONTS } from "./fonts";
 import { applyState, collectState } from "./sync";
 import { buildInventory, inventoryFingerprint, parseInventory, renderInventory, setInventories, type Inventory } from "./devices";
 import { getBook as dbGetBook, listBooks } from "./db";
+import { localItems, readAll as readFolderBook } from "./localSources";
+import { alternatives, choiceOf, choose, mapPosition, typeOf, variantLabel, variantOf, type Choice } from "./audioVariants";
+/** Books in the app plus books in this device's folders (not yet opened), for the device's file list. */
+async function allLocalBooks() {
+  const books = (await listBooks()) as any[];
+  const have = new Set(books.map((b) => b.id));
+  return [...books, ...localItems().filter((i) => !have.has(i.id)).map((i) => ({ id: i.id, title: i.title, fileName: i.fileName, size: i.size }))];
+}
 import { deviceKind } from "./devices";
 import { forget as lanForget, getBook as lanGetBook, importReceived, lanAvailable, openPairing, pair as lanPair, pairedDevices, peerProgress, peerVaultFile, peerVaultIndex, peers as lanPeers, startLan } from "./lan";
 import { adoptVaultFrom } from "./vault";
@@ -185,8 +195,8 @@ const isNative = (): boolean => {
 
 // The track to play for a chapter: preferred voice, newest best edition
 // (tracks arrive sorted best-first from build_library.py).
-export function pickTrack(ch: Chapter, voice: string): Track | null {
-  return ch.tracks.find((t) => t.voice === voice) || ch.tracks[0] || null;
+export function pickTrack(ch: Chapter, voice: string, choice?: Choice): Track | null {
+  return choose(ch.tracks, voice, choice);
 }
 
 // Chapters to keep ready: the current one, then the Up next list, then the
@@ -222,11 +232,12 @@ export function planDownloads(
   pos: Record<string, Pos>,
   have: Record<string, DlEntry>,
   now: number,
+  choices: Record<string, Choice> = {},
 ): Plan {
   const day = 86400000;
   const wanted: Track[] = [];
   for (const c of wantedChapters(library.chapters, state.current, state.upNext, s.keepAhead)) {
-    const t = pickTrack(c, s.voice);
+    const t = pickTrack(c, s.voice, choices[c.key]);
     if (t && !pos[t.id]?.finished) wanted.push(t);
   }
   const wantedIds = new Set(wanted.map((t) => t.id));
@@ -407,7 +418,7 @@ export async function runRules(manualRun = false): Promise<string> {
   rulesRunning = true;
   try {
     await reconcileDownloads();
-    const plan = planDownloads(lib, cfg, st, positions, downloads, Date.now());
+    const plan = planDownloads(lib, cfg, st, positions, downloads, Date.now(), chosen);
     for (const id of plan.remove) await removeDownload(id);
     let note = plan.remove.length ? `Removed ${plan.remove.length} old file(s). ` : "";
     if (!cfg.autoDownload && !manualRun) return note;
@@ -555,7 +566,7 @@ const DEV_LAST = "devices:last"; // fingerprint of the file list saved last
 /** Publish this device's file list to .reader/devices/<name>.json when it changed (same token, same guard). */
 async function saveInventory(): Promise<void> {
   const dev = cleanDevice(deviceName());
-  const inv = buildInventory(dev, (await listBooks()) as any, isCloudSynced);
+  const inv = buildInventory(dev, await allLocalBooks(), isCloudSynced);
   const fp = inventoryFingerprint(inv);
   if (fp === localStorage.getItem(DEV_LAST)) return;
   const folder = vaultCfg?.devices?.folder || ".reader/devices";
@@ -873,14 +884,21 @@ function markAt(t: Track, pos: number): number {
   return i;
 }
 
+/** "spoken · v2", "audiobook · normal speed", "exam focus". */
+function trackLabel(t: Track): string {
+  const v = variantOf(t);
+  return `${typeOf(t)}${v ? " · " + v : ""}`;
+}
 function trackSubtitle(c: Chapter, t: Track): string {
-  return `${c.title} · ${t.voice}${t.version ? " " + t.version : ""} · ${t.kind}`;
+  return `${c.title} · ${t.voice} · ${trackLabel(t)}`;
 }
 
 async function play(t: Track, c: Chapter, start?: number) {
   window.dispatchEvent(new CustomEvent("study-play")); // main.ts stops book audio / TTS
   st.current = c.key;
   st.track = t.id;
+  chosen[c.key] = choiceOf(t);
+  saveChosen();
   st.upNext = st.upNext.filter((k) => k !== c.key);
   saveSt();
   const p = positions[t.id];
@@ -1186,6 +1204,7 @@ function decorate(root: HTMLElement, path: string) {
     a.dataset.note = parts.join("/");
     a.dataset.h = hash ? decodeURIComponent(hash).replace(/-/g, " ") : "";
   }
+  void decorateCode(root); // syntax colours + Copy on code blocks
 }
 
 function findHeading(root: HTMLElement, heading: string): HTMLElement | null {
@@ -1228,7 +1247,22 @@ function areas(): { id: string; folder: string; home?: string; title: string }[]
   });
 }
 let openChapterKey: string | null = null;
-let chosen: Record<string, { voice?: string; edition?: string }> = {};
+// Each chapter's own listening choice (kind, voice, version), kept on this device.
+const CHOSEN = "study:chosen";
+let chosen: Record<string, Choice> = (() => {
+  try {
+    return JSON.parse(localStorage.getItem(CHOSEN) || "{}");
+  } catch {
+    return {};
+  }
+})();
+function saveChosen() {
+  try {
+    localStorage.setItem(CHOSEN, JSON.stringify(chosen));
+  } catch {
+    /* full: the choice lasts until the app closes */
+  }
+}
 let noteOpen: Note | null = null;
 let follow = true;
 let statusLine = "";
@@ -1386,13 +1420,13 @@ function renderHome() {
 }
 
 function chapterRow(c: Chapter): string {
-  const t = pickTrack(c, cfg.voice);
+  const t = pickTrack(c, cfg.voice, chosen[c.key]);
   const pct = Math.round(progressOf(t) * 100);
   const dl = t && downloads[t.id] ? "⬇︎ on phone" : t && inflight.has(t.id) ? `<span data-dl="${t.id}"></span>` : "";
   const up = st.upNext.indexOf(c.key);
   return `<button class="st-row" data-chapter="${esc(c.key)}">
     <span class="st-row-main"><span class="st-row-title">${esc(c.title)}</span>
-    <span class="st-row-sub">${t ? `${esc(t.voice)} · ${esc(t.kind)}${t.version ? " " + t.version : ""} · ${fmt(t.duration)}` : "no audio"} ${dl ? "· " + dl : ""}${up >= 0 ? ` · Up next #${up + 1}` : ""}</span>
+    <span class="st-row-sub">${t ? `${esc(t.voice)} · ${esc(trackLabel(t))} · ${fmt(t.duration)}` : "no audio"} ${dl ? "· " + dl : ""}${up >= 0 ? ` · Up next #${up + 1}` : ""}</span>
     <span class="st-bar"><span style="width:${pct}%"></span></span></span>
     <span class="st-pct">${pct ? pct + "%" : ""}</span></button>`;
 }
@@ -1749,10 +1783,12 @@ async function startWifiSync() {
     {
       device: () => cleanDevice(deviceName()),
       kind: () => deviceKind(),
-      inventory: async () => buildInventory(cleanDevice(deviceName()), (await listBooks()) as any, isCloudSynced),
+      inventory: async () => buildInventory(cleanDevice(deviceName()), await allLocalBooks(), isCloudSynced),
       bookBytes: async (id) => {
         const b = await dbGetBook(id);
-        return b && !b.evicted && b.data?.byteLength ? b.data : null;
+        if (b && !b.evicted && b.data?.byteLength) return b.data;
+        const f = localItems().find((i) => i.id === id); // a book in one of this device's folders
+        return f ? readFolderBook(f) : null;
       },
       vaultIndex: async () => {
         const v = await loadVault();
@@ -1791,7 +1827,7 @@ async function wifiFallback(): Promise<string | null> {
 }
 window.addEventListener("lan-paired", (e) => {
   toast(`Paired with ${(e as CustomEvent).detail?.device}.`);
-  if (!$("#study-sheet").hidden) openSheet();
+  if (settingsOpen()) openSheet();
 });
 window.addEventListener("reader-lan-get", (e) => {
   const { id, from, title } = (e as CustomEvent).detail;
@@ -1907,25 +1943,30 @@ function openChapter(key: string) {
   renderChapter();
 }
 
-function editionKey(t: Track) {
-  return `${t.code}|${t.version || ""}`;
+/** Chips to choose what to hear: kind, voice, version. Used on the chapter page and in the player's sheet. */
+function choiceChips(c: Chapter, cur: Track, playingPart?: string): string {
+  const alt = alternatives(c.tracks, cur);
+  const state = (t: Track) => (downloads[t.id] ? "✓" : inflight.has(t.id) ? `<span data-dl="${t.id}"></span>` : "");
+  const lacks = (t: Track) => !!playingPart && t.marks.some((m) => m.id) && !t.marks.some((m) => m.id === playingPart);
+  const chip = (t: Track, label: string, on: boolean, star = false) =>
+    `<button class="chip vc-chip ${on ? "on" : ""}" data-pick="${t.id}" ${lacks(t) ? 'data-lacks="1"' : ""} aria-pressed="${on}">
+      <span>${esc(label)}${star ? " ★" : ""}</span><small>${state(t)}</small></button>`;
+  let h = "";
+  if (alt.kinds.length > 1)
+    h += `<h3 class="st-h">Listen to</h3><div class="chip-row st-wrap">${alt.kinds.map((k) => chip(k.track, k.kind, k.kind === typeOf(cur))).join("")}</div>`;
+  h += `<h3 class="st-h">Voice</h3><div class="chip-row st-wrap">${alt.voices.map((v) => chip(v.track, v.voice, v.voice === cur.voice, v.voice === cfg.voice)).join("")}</div>`;
+  if (alt.versions.length > 1)
+    h += `<h3 class="st-h">Version <small class="st-hint">of ${esc(cur.voice)}</small></h3><div class="chip-row st-wrap">${alt.versions
+      .map((v) => chip(v.track, variantLabel(v.variant), v.track.id === cur.id))
+      .join("")}</div>`;
+  return h;
 }
 
 function renderChapter() {
   const c = lib?.chapters.find((x) => x.key === openChapterKey);
   if (!c) return;
   $("#study-chapter-title").textContent = c.title;
-  const pick = pickTrack(c, cfg.voice);
-  const ch = (chosen[c.key] ||= {});
-  const voice = ch.voice || pick?.voice || "";
-  const editions: Track[] = [];
-  for (const t of c.tracks) if (!editions.some((e) => editionKey(e) === editionKey(t))) editions.push(t);
-  const edition = ch.edition || (pick ? editionKey(pick) : "");
-  const voices = [...new Set(c.tracks.filter((t) => editionKey(t) === edition).map((t) => t.voice))];
-  const track =
-    c.tracks.find((t) => t.voice === voice && editionKey(t) === edition) ||
-    c.tracks.find((t) => editionKey(t) === edition) ||
-    null;
+  const track = pickTrack(c, cfg.voice, chosen[c.key]);
   const upIdx = st.upNext.indexOf(c.key);
   let html = `<div class="st-sub">${esc(c.subject)}${c.idPrefix ? ` · IDs <code>${esc(c.idPrefix)}-…</code>` : ""}</div>
     <div class="st-actions">
@@ -1933,19 +1974,11 @@ function renderChapter() {
       ${c.pages.map((p) => `<button class="open-btn ghost" data-page="${esc(p)}">🌐 ${esc(p.split("/").pop()!.replace(/\.html$/, ""))}</button>`).join("")}
       <button class="open-btn ghost" data-upnext="${esc(c.key)}">${upIdx >= 0 ? "✓ In Up next" : "＋ Up next"}</button>
     </div>`;
-  if (!c.tracks.length) {
+  if (!c.tracks.length || !track) {
     $("#study-chapter-body").innerHTML = html + `<p class="st-note">No audio for this chapter yet.</p>`;
     return;
   }
-  html += `<h3 class="st-h">Edition</h3><div class="chip-row st-wrap">${editions
-    .map(
-      (e) =>
-        `<button class="chip ${editionKey(e) === edition ? "on" : ""}" data-edition="${editionKey(e)}">${esc(e.kind)}${e.version ? " " + e.version : ""}</button>`,
-    )
-    .join("")}</div>
-    <h3 class="st-h">Voice</h3><div class="chip-row st-wrap">${voices
-      .map((v) => `<button class="chip ${v === track?.voice ? "on" : ""}" data-voice="${esc(v)}">${esc(v)}${v === cfg.voice ? " ★" : ""}</button>`)
-      .join("")}</div>`;
+  html += choiceChips(c, now?.chapter.key === c.key ? now.track : track);
   if (track) {
     const p = positions[track.id];
     const have = !!downloads[track.id];
@@ -1992,6 +2025,7 @@ function openNote(ref: string, opts: { heading?: string; sid?: string; find?: st
     decorate(body, n.path);
   }
   $("#study-note-title").textContent = n.title;
+  $("#study-note-toc").hidden = true;
   const nc = cardsByNote.get(n.path)?.length || 0;
   $("#study-note-cards").hidden = !nc;
   $("#study-note-cards").textContent = `${nc} cards`;
@@ -2079,6 +2113,8 @@ function paintPlayer() {
   $("#sp-time").textContent = `${fmt(now.pos)} / ${fmt(now.dur)}`;
   $("#sp-play").innerHTML = now.playing ? ICON.pause : ICON.play;
   $("#sp-rate").textContent = `${cfg.rate}×`;
+  $("#sp-voice-name").textContent = pendingSwitch ? "…" : now.track.voice;
+  $("#sp-voice").hidden = now.chapter.tracks.length < 2;
   const seek = $<HTMLInputElement>("#sp-seek");
   if (!seeking) {
     seek.max = String(Math.max(1, now.dur));
@@ -2095,7 +2131,79 @@ function paintPlayer() {
 let seeking = false;
 
 // ---- settings sheet --------------------------------------------------------------------
+const settingsOpen = () => !$("#study-sheet").hidden && $("#study-sheet-body").dataset.mode !== "voice";
+const voiceSheetOpen = () => !$("#study-sheet").hidden && $("#study-sheet-body").dataset.mode === "voice";
+
+// ---- voice and version, while listening ------------------------------------------------
+let pendingSwitch: { chapter: string; to: string } | null = null;
+
+/** The player's sheet: change voice, version or kind and carry on at the same part. */
+function openVoiceSheet() {
+  if (!now) return;
+  const body = $("#study-sheet-body");
+  body.dataset.mode = "voice";
+  body.setAttribute("aria-label", "Voice and version");
+  const i = markAt(now.track, now.pos);
+  const part = i >= 0 ? now.track.marks[i] : null;
+  const pending = pendingSwitch && trackIndex.get(pendingSwitch.to)?.track;
+  const chips = choiceChips(now.chapter, now.track, part?.id);
+  body.innerHTML = `
+    <div class="ss-title">Voice and version</div>
+    <div class="vc-now"><div class="vc-now-part">${esc(part?.title || now.chapter.title)}</div>
+      <div class="st-row-sub">${esc(now.track.voice)} · ${esc(trackLabel(now.track))}${part?.id ? ` · <code>${esc(part.id)}</code>` : ""}</div></div>
+    ${chips}
+    ${pending ? `<p class="vc-pending">Getting ${esc(pending.voice)} · ${esc(trackLabel(pending))} <span data-dl="${pending.id}"></span> — you keep listening, then it switches at the same part. <button class="linkish" data-act="voice-cancel">Cancel</button></p>` : ""}
+    <p class="st-note">You carry on at the same part. This chapter keeps your pick.${part?.id && chips.includes("data-lacks") ? " Faded chips have no part " + esc(part.id) + ": they start from the nearest place." : ""}</p>
+    ${now.track.voice !== cfg.voice ? `<div class="st-actions"><button class="open-btn ghost" data-act="voice-all">Use ${esc(now.track.voice)} for all chapters</button></div>` : ""}`;
+  $("#study-sheet").hidden = false;
+}
+
+/** Choose `to` for its chapter; when that chapter is playing, switch now and keep the place. */
+async function switchTrack(c: Chapter, to: Track) {
+  const refresh = () => {
+    if (voiceSheetOpen()) openVoiceSheet();
+    if (stack[stack.length - 1] === "chapter" && openChapterKey === c.key) renderChapter();
+    paintPlayer();
+  };
+  if (!now || now.chapter.key !== c.key || now.track.id === to.id) {
+    // not playing this chapter: only remember the pick (while playing, play() saves it once the switch happens)
+    chosen[c.key] = choiceOf(to);
+    saveChosen();
+    pendingSwitch = null;
+    return refresh();
+  }
+  if (!downloads[to.id]) {
+    pendingSwitch = { chapter: c.key, to: to.id };
+    refresh();
+    try {
+      await download(to, true);
+    } catch (e: any) {
+      if (pendingSwitch?.to === to.id) pendingSwitch = null;
+      toast(`Could not get ${to.voice}: ${e?.message || e}`);
+      return refresh();
+    }
+    if (pendingSwitch?.to !== to.id) return; // cancelled, or another pick replaced it
+    pendingSwitch = null;
+    if (!now || now.chapter.key !== c.key) return refresh();
+  }
+  const from = now.track;
+  const r = mapPosition(from, now.pos, to);
+  const wasPlaying = now.playing;
+  await play(to, c, r.t);
+  if (!wasPlaying) cmd("toggle");
+  toast(
+    r.how === "part"
+      ? `${to.voice} · ${trackLabel(to)} — same part`
+      : r.how === "share"
+        ? `${to.voice} · ${trackLabel(to)} — about the same place`
+        : `${to.voice} · ${trackLabel(to)} — from the start (this part is not in it)`,
+  );
+  refresh();
+}
+
 function openSheet() {
+  $("#study-sheet-body").dataset.mode = "settings";
+  $("#study-sheet-body").setAttribute("aria-label", "Study settings");
   const voices = lib ? [...new Set(lib.chapters.flatMap((c) => c.tracks.map((t) => t.voice)))].sort() : [];
   $("#study-sheet-body").innerHTML = `
     <div class="ss-title">Study settings</div>
@@ -2123,6 +2231,11 @@ function openSheet() {
     <label class="st-check"><input type="checkbox" data-act="progress-toggle" ${progressOn() ? "checked" : ""} ${vaultConf() ? "" : "disabled"}> Save progress to git as <code>${esc(progressFolder())}/${esc(cleanDevice(deviceName()))}.md</code></label>
     <p class="st-note">Needs a token with Contents: <b>Read and write</b>. Reader writes only that one file. ${esc(progressLine())}</p>
     ${progressOn() ? `<div class="st-actions"><button class="open-btn ghost" data-act="progress-save">Save progress now</button></div>` : ""}
+    <label class="st-label">Notes</label>
+    <div class="nl-set"><span>Text</span><div class="chip-row st-wrap">${NOTE_FONTS.map((f) => `<button class="chip ${noteLook().font === f.key ? "on" : ""}" data-notefont="${esc(f.key)}" style="font-family:${esc(f.stack)}">${esc(f.label)}</button>`).join("")}</div></div>
+    <div class="nl-set"><span>Code</span><div class="chip-row st-wrap">${CODE_FONTS.map((f) => `<button class="chip ${noteLook().code === f.key ? "on" : ""}" data-codefont="${esc(f.key)}">${esc(f.label)}</button>`).join("")}</div></div>
+    <div class="nl-set"><span>Colours</span><div class="chip-row st-wrap">${SCHEMES.map((x) => `<button class="chip nl-swatch" data-scheme="${x.id}" data-sw="${x.id}" ${noteLook().scheme === x.id ? 'aria-pressed="true"' : ""}>${esc(x.label)}</button>`).join("")}</div></div>
+    <div class="nl-set"><span>Size</span><div class="chip-row"><button class="chip" data-notesize="-1" aria-label="Smaller text">A−</button><span class="nl-size">${noteLook().size}px</span><button class="chip" data-notesize="1" aria-label="Larger text">A+</button></div></div>
     <div id="lan-section"></div>
     <label class="st-label">Running code</label>
     <p class="st-note">Python and JavaScript run on this device. Time limit per run:</p>
@@ -2159,7 +2272,7 @@ async function connect() {
 
 async function onClick(e: MouseEvent) {
   const el = (e.target as HTMLElement).closest<HTMLElement>(
-    "[data-act],[data-problem],[data-runlang],[data-runlimit],[data-tick],[data-plan-block],[data-area],[data-review],[data-grade],.mmd,[data-chapter],[data-note],[data-page],[data-folder],[data-play],[data-get],[data-rm],[data-seek],[data-sidnote],[data-edition],[data-voice],[data-upnext],[data-setvoice],a.wl",
+    "[data-act],[data-notefont],[data-codefont],[data-scheme],[data-notesize],[data-outline],[data-problem],[data-runlang],[data-runlimit],[data-tick],[data-plan-block],[data-area],[data-review],[data-grade],.mmd,[data-chapter],[data-note],[data-page],[data-folder],[data-play],[data-get],[data-rm],[data-seek],[data-sidnote],[data-pick],[data-upnext],[data-setvoice],a.wl",
   );
   if (!el) return;
   const d = el.dataset;
@@ -2195,7 +2308,7 @@ async function onClick(e: MouseEvent) {
   if (d.act === "progress-save") {
     const msg = await saveProgress(true);
     toast(msg);
-    if (!$("#study-sheet").hidden) openSheet();
+    if (settingsOpen()) openSheet();
     return renderHome();
   }
   if (d.act === "reveal") {
@@ -2245,6 +2358,28 @@ async function onClick(e: MouseEvent) {
   }
   if (d.act === "note-cards" && noteOpen) return startReview(cardsByNote.get(noteOpen.path) || [], noteOpen.title);
   if (d.act === "connect") return void connect();
+  if (d.notefont) return setNoteLook({ font: d.notefont }), openSheet();
+  if (d.codefont) return setNoteLook({ code: d.codefont }), openSheet();
+  if (d.scheme) return setNoteLook({ scheme: d.scheme }), openSheet();
+  if (d.notesize) return setNoteLook({ size: Math.max(13, Math.min(24, noteLook().size + Number(d.notesize))) }), openSheet();
+  if (d.act === "note-outline") {
+    const toc = $("#study-note-toc");
+    const btn = $("#study-note-outline");
+    if (!toc.hidden) return (toc.hidden = true), btn.setAttribute("aria-expanded", "false");
+    const hs = outlineOf($("#study-note-body"));
+    toc.innerHTML = hs.length ? hs.map((h, i) => `<button class="nl-toc-item l${h.level}" data-outline="${i}">${esc(h.text)}</button>`).join("") : `<p class="st-note">No headings.</p>`;
+    toc.hidden = false;
+    btn.setAttribute("aria-expanded", "true");
+    (toc.querySelector("button") as HTMLElement | null)?.focus();
+    return;
+  }
+  if (d.outline !== undefined) {
+    const h = outlineOf($("#study-note-body"))[Number(d.outline)];
+    $("#study-note-toc").hidden = true;
+    $("#study-note-outline").setAttribute("aria-expanded", "false");
+    if (h) (h.el.scrollIntoView({ block: "start" }), flash(h.el));
+    return;
+  }
   if (d.act === "lan-code") {
     const out = document.getElementById("lan-code-out");
     if (out) out.innerHTML = `Pairing code: <b class="lan-code">${openPairing()}</b> · type it on the other device within 5 minutes.`;
@@ -2353,13 +2488,21 @@ async function onClick(e: MouseEvent) {
     }
     return;
   }
-  if (d.edition) {
-    chosen[openChapterKey!] = { ...chosen[openChapterKey!], edition: d.edition };
-    return renderChapter();
+  if (d.pick) {
+    const info = trackIndex.get(d.pick);
+    if (info) await switchTrack(info.chapter, info.track);
+    return;
   }
-  if (d.voice) {
-    chosen[openChapterKey!] = { ...chosen[openChapterKey!], voice: d.voice };
-    return renderChapter();
+  if (d.act === "voice-cancel") {
+    pendingSwitch = null;
+    return openVoiceSheet();
+  }
+  if (d.act === "voice-all" && now) {
+    cfg.voice = now.track.voice;
+    saveCfg();
+    void runRules();
+    toast(`${cfg.voice} is now your voice for all chapters.`);
+    return openVoiceSheet();
   }
   if (d.upnext) {
     const i = st.upNext.indexOf(d.upnext);
@@ -2395,6 +2538,7 @@ function onKey(e: KeyboardEvent) {
 }
 
 export function initStudy() {
+  applyNoteLook();
   window.addEventListener("keydown", onKey);
   const root = $("#study-root");
   root.addEventListener("click", (e) => void onClick(e as MouseEvent));
@@ -2477,6 +2621,7 @@ export function initStudy() {
   $("#sp-fwd").addEventListener("click", () => cmd("skip", 30));
   $("#sp-prev").addEventListener("click", () => jumpMark(-1));
   $("#sp-next").addEventListener("click", () => jumpMark(1));
+  $("#sp-voice").addEventListener("click", openVoiceSheet);
   $("#sp-rate").addEventListener("click", () => {
     const rates = [0.75, 1, 1.25, 1.5, 1.75, 2];
     cfg.rate = rates[(rates.indexOf(cfg.rate) + 1) % rates.length] || 1;

@@ -10,6 +10,8 @@ lerna-debug.log*
 node_modules
 # Pyodide runtime copied from node_modules by scripts/copy-pyodide.mjs
 public/pyodide/
+# pdf.js folders copied from src/foliate-js/vendor/pdfjs by the same script
+public/pdfjs/
 dist
 dist-ssr
 *.local

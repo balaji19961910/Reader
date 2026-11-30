@@ -146,6 +146,7 @@ The practice app's Mac runner (*built*) already follows this pattern on the Mac:
 | B | Book positions, bookmarks and highlights in `Progress/<device>.md` (`books`), merged with the existing rules | `progress.ts`, `study.ts` `progressData` / `mergeProgress` |
 | C | `.reader/devices/<name>.json` written when the file list changes; Library cards show ✓ Here · ☁ Drive · 📱/💻 other devices; **On other devices** lists books this device lacks | `devices.ts`, `main.ts` |
 | D | Listener + Bonjour + pairing + signed requests + chunked book copy; ⚙ → Devices on this Wi-Fi; **Get over Wi-Fi** on remote cards | `lan.ts`, `src-tauri/src/lan.rs`, `LanServer.kt` |
+| C+ | **Local folders** per device: Library → **＋ Add folder** (Mac: system folder dialog; Android: folder picker with a lasting read permission). Two levels deep; files are not copied: they are listed with 📁 and read when opened or sent over Wi-Fi; folder books are in the device's file list | `localSources.ts`, `lan.rs` (`pick_folder`, `list_dir`, `read_file_range`), `MainActivity.kt` |
 | E | When the git sync fails for lack of internet, paired devices on the Wi-Fi give their newer vault copy and their progress | `study.ts` `wifiFallback`, `vault.ts` `adoptVaultFrom` |
 
 **Security details as built:** pairing code valid 5 minutes, closed after 5 wrong tries; key = HMAC(code, nonces),

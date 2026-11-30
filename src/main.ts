@@ -1,6 +1,7 @@
 import { makeBook } from "./foliate-js/view.js"; // also registers <foliate-view>
 import { KIND_ICON, devicesWith, elsewhere, onInventories } from "./devices";
 import { setBookImporter } from "./lan";
+import { addFolder, foldersAvailable, labelOf, localItems, localSources, onLocalChange, readAll, removeFolder, rescan } from "./localSources";
 import { Overlayer } from "./foliate-js/overlayer.js";
 import { unzipSync, zipSync, strFromU8, strToU8 } from "fflate";
 import { fontFaceCSS, familyFor, isBundled } from "./fonts";
@@ -2792,6 +2793,8 @@ function locationLine(b: { id: string; evicted?: boolean }): string {
   const parts: string[] = [];
   parts.push(b.evicted ? `<span title="Freed up on this device; opens from Drive">☁ In Drive</span>` : `<span title="The file is on this device">✓ Here</span>`);
   if (!b.evicted && isCloudSynced(b.id)) parts.push(`<span title="Also in the Drive book library">☁ Drive</span>`);
+  const inFolder = localItems().find((x) => x.id === b.id);
+  if (inFolder) parts.push(`<span title="${escapeHtml(inFolder.rel)}">📁 ${escapeHtml(labelOf(inFolder.source))}</span>`);
   for (const d of devicesWith(b.id)) parts.push(`<span title="Also on ${escapeHtml(d.device)}">${KIND_ICON[d.kind]} ${escapeHtml(d.device)}</span>`);
   return parts.join(" · ");
 }
@@ -2800,7 +2803,7 @@ function locationLine(b: { id: string; evicted?: boolean }): string {
 function renderElsewhere(localIds: Set<string>) {
   bookGrid.querySelectorAll(".elsewhere-head, .book-card.remote").forEach((n) => n.remove());
   if (currentFolder) return;
-  const list = elsewhere(localIds);
+  const list = elsewhere(new Set([...localIds, ...localItems().map((x) => x.id)]));
   if (!list.length) return;
   const head = document.createElement("div");
   head.className = "elsewhere-head";
@@ -2822,6 +2825,74 @@ function renderElsewhere(localIds: Set<string>) {
     bookGrid.appendChild(card);
   }
 }
+let libToastTimer = 0;
+/** A short message at the bottom of the Library (folders, Wi-Fi copies). */
+function showToast(msg: string) {
+  let el = document.getElementById("lib-toast");
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "lib-toast";
+    el.className = "lib-toast";
+    el.setAttribute("role", "status");
+    document.body.appendChild(el);
+  }
+  el.textContent = msg;
+  el.hidden = false;
+  clearTimeout(libToastTimer);
+  libToastTimer = window.setTimeout(() => (el!.hidden = true), 4000);
+}
+
+/** Folders on this device: a bar with each folder, and cards for folder books not yet in the app. */
+function renderFolders(localIds: Set<string>) {
+  bookGrid.querySelectorAll(".lf-bar, .book-card.local").forEach((n) => n.remove());
+  if (currentFolder || !foldersAvailable()) return;
+  const srcs = localSources();
+  const bar = document.createElement("div");
+  bar.className = "lf-bar";
+  bar.innerHTML =
+    srcs.map((s) => `<span class="lf-chip">📁 ${escapeHtml(s.label)} <small>${localItems().filter((i) => i.source === s.id).length}</small><button class="lf-x" data-lf-rm="${escapeHtml(s.id)}" title="Stop showing this folder (files stay where they are)" aria-label="Remove folder ${escapeHtml(s.label)}">✕</button></span>`).join("") +
+    (srcs.length ? `<button class="open-btn ghost lf-btn" data-lf="rescan" title="List the folders again">↻ Rescan</button>` : "") +
+    `<button class="open-btn ghost lf-btn" data-lf="add">＋ Add folder</button>`;
+  bar.addEventListener("click", async (e) => {
+    const t = (e.target as HTMLElement).closest<HTMLElement>("[data-lf],[data-lf-rm]");
+    if (!t) return;
+    try {
+      if (t.dataset.lfRm) removeFolder(t.dataset.lfRm);
+      else if (t.dataset.lf === "add") showToast(await addFolder());
+      else showToast(await rescan());
+    } catch (err: any) {
+      showToast(err?.message || String(err));
+    }
+  });
+  bookGrid.prepend(bar);
+  const extra = localItems().filter((i) => !localIds.has(i.id));
+  for (const it of extra) {
+    const card = document.createElement("div");
+    card.className = "book-card local";
+    card.innerHTML = `
+      <div class="cover"><span>${escapeHtml(it.title)}</span></div>
+      <div class="meta">
+        <div class="t">${escapeHtml(it.title)}</div>
+        <div class="a">${escapeHtml(it.type.toUpperCase())} · ${Math.max(1, Math.round(it.size / 1e6))} MB</div>
+        <div class="loc" title="${escapeHtml(it.rel)}">📁 ${escapeHtml(labelOf(it.source))} · not opened yet</div>
+      </div>`;
+    card.addEventListener("click", async () => {
+      showToast(`Opening ${it.fileName}…`);
+      try {
+        await importBytes(it.fileName, await readAll(it), true);
+      } catch (err: any) {
+        showToast(err?.message || String(err));
+      }
+    });
+    const firstRemote = bookGrid.querySelector(".elsewhere-head");
+    firstRemote ? bookGrid.insertBefore(card, firstRemote) : bookGrid.appendChild(card);
+  }
+}
+onLocalChange(() => {
+  if (document.querySelector("#library")?.classList.contains("open")) void refreshLibrary();
+});
+if (localSources().length) setTimeout(() => void rescan().catch(() => {}), 1500); // files may have changed since last time
+
 onInventories(() => {
   if (document.querySelector("#library")?.classList.contains("open")) void refreshLibrary();
 });
@@ -2945,6 +3016,7 @@ async function refreshLibrary() {
     bookGrid.appendChild(card);
   }
   renderElsewhere(new Set(books.map((b) => b.id)));
+  renderFolders(new Set(books.map((b) => b.id)));
 }
 
 // Toggle a single book's cloud-library membership from its library card.

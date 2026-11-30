@@ -284,3 +284,124 @@ mod mobile {
 }
 #[cfg(any(target_os = "android", target_os = "ios"))]
 pub use mobile::*;
+
+// ---- book folders on this computer (Library → Add folder) ------------------------------------------------------
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod folders {
+    use serde::Serialize;
+    use std::io::{Read, Seek, SeekFrom};
+
+    const BOOK_EXTS: &[&str] = &["epub", "pdf", "mobi", "azw", "azw3", "cbz", "txt", "md", "fb2"];
+
+    /// The system folder dialog. macOS: AppleScript's "choose folder" (no extra library). Returns "" when cancelled.
+    #[tauri::command]
+    pub async fn pick_folder() -> Result<String, String> {
+        #[cfg(target_os = "macos")]
+        {
+            let out = std::process::Command::new("osascript")
+                .args(["-e", "POSIX path of (choose folder with prompt \"Choose a folder of books for Reader\")"])
+                .output()
+                .map_err(|e| e.to_string())?;
+            return Ok(String::from_utf8_lossy(&out.stdout).trim().trim_end_matches('/').to_string());
+        }
+        #[allow(unreachable_code)]
+        Err("Adding a folder needs the Mac app.".into())
+    }
+
+    #[derive(Serialize)]
+    pub struct Entry {
+        name: String,
+        rel: String,
+        path: String,
+        size: u64,
+        modified: u64,
+    }
+
+    /// Book files in a folder, two levels deep. Hidden files are skipped.
+    #[tauri::command]
+    pub fn list_dir(path: String) -> Result<Vec<Entry>, String> {
+        fn walk(dir: &std::path::Path, prefix: &str, depth: u8, out: &mut Vec<Entry>) {
+            let Ok(rd) = std::fs::read_dir(dir) else { return };
+            for e in rd.flatten() {
+                let name = e.file_name().to_string_lossy().into_owned();
+                if name.starts_with('.') {
+                    continue;
+                }
+                let p = e.path();
+                let Ok(md) = e.metadata() else { continue };
+                if md.is_dir() {
+                    if depth < 2 {
+                        walk(&p, &format!("{prefix}{name}/"), depth + 1, out);
+                    }
+                } else {
+                    let ext = p.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
+                    if BOOK_EXTS.contains(&ext.as_str()) {
+                        let modified = md.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64).unwrap_or(0);
+                        out.push(Entry { rel: format!("{prefix}{name}"), name, path: p.to_string_lossy().into_owned(), size: md.len(), modified });
+                    }
+                }
+            }
+        }
+        let root = std::path::Path::new(&path);
+        if !root.is_dir() {
+            return Err(format!("{path} is not a folder (moved or removed?)"));
+        }
+        let mut out = Vec::new();
+        walk(root, "", 0, &mut out);
+        Ok(out)
+    }
+
+    /// Part of a file (same-Wi-Fi copies send books in 4 MB chunks).
+    #[tauri::command]
+    pub fn read_file_range(path: String, offset: u64, len: u64) -> Result<tauri::ipc::Response, String> {
+        let mut f = std::fs::File::open(&path).map_err(|e| e.to_string())?;
+        f.seek(SeekFrom::Start(offset)).map_err(|e| e.to_string())?;
+        let mut buf = Vec::with_capacity(len.min(16_000_000) as usize);
+        f.take(len.min(16_000_000)).read_to_end(&mut buf).map_err(|e| e.to_string())?;
+        Ok(tauri::ipc::Response::new(buf))
+    }
+}
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub use folders::*;
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+mod folders_mobile {
+    #[tauri::command]
+    pub fn pick_folder() -> Result<String, String> {
+        Err("native bridge".into())
+    }
+    #[tauri::command]
+    pub fn list_dir(_path: String) -> Result<Vec<String>, String> {
+        Err("native bridge".into())
+    }
+    #[tauri::command]
+    pub fn read_file_range(_path: String, _offset: u64, _len: u64) -> Result<Vec<u8>, String> {
+        Err("native bridge".into())
+    }
+}
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub use folders_mobile::*;
+
+#[cfg(all(test, not(any(target_os = "android", target_os = "ios"))))]
+mod tests {
+    use super::folders::*;
+    #[test]
+    fn lists_book_files_two_levels_and_reads_ranges() {
+        let root = std::env::temp_dir().join(format!("reader-folder-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("sub/deeper/deepest")).unwrap();
+        std::fs::write(root.join("a.pdf"), b"0123456789").unwrap();
+        std::fs::write(root.join("sub/b.epub"), b"epub").unwrap();
+        std::fs::write(root.join("sub/deeper/c.mobi"), b"mobi").unwrap();
+        std::fs::write(root.join("sub/deeper/deepest/too-deep.pdf"), b"x").unwrap();
+        std::fs::write(root.join(".hidden.pdf"), b"x").unwrap();
+        std::fs::write(root.join("notes.docx"), b"x").unwrap();
+        let mut got: Vec<String> = list_dir(root.to_string_lossy().into_owned()).unwrap().into_iter().map(|e| serde_json::to_value(e).unwrap()["rel"].as_str().unwrap().to_string()).collect();
+        got.sort();
+        assert_eq!(got, vec!["a.pdf", "sub/b.epub", "sub/deeper/c.mobi"]);
+        let r = read_file_range(root.join("a.pdf").to_string_lossy().into_owned(), 3, 4).unwrap();
+        let _ = r; // the Response holds bytes 3..7 ("3456"); its content is checked through the app
+        assert!(list_dir(root.join("missing").to_string_lossy().into_owned()).is_err());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}

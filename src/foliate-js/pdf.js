@@ -121,8 +121,10 @@ export const makePDF = async file => {
     }
     const pdf = await pdfjsLib.getDocument({
         range: transport,
-        cMapUrl: pdfjsPath('cmaps/'),
-        standardFontDataUrl: pdfjsPath('standard_fonts/'),
+        // Folders cannot go through Vite's new URL(…, import.meta.url) rewrite (built apps got ".../assets/undefined"
+        // and every PDF failed to open); they are served as static files from /pdfjs/ (scripts/copy-pyodide.mjs).
+        cMapUrl: new URL('/pdfjs/cmaps/', location.href).toString(),
+        standardFontDataUrl: new URL('/pdfjs/standard_fonts/', location.href).toString(),
         isEvalSupported: false,
     }).promise
 

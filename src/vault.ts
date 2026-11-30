@@ -1,9 +1,9 @@
 // ---------------------------------------------------------------------------
 // Vault sync — the notes come straight from the vault's GitHub repository.
 //
-// Text (notes, pages, .learn/config.json, .learn/media.json) is read from git
+// Text (notes, pages, .reader/config.json, .reader/media.json) is read from git
 // with a read-only token; big files (audio, PDFs) stay in Google Drive and are
-// found through .learn/media.json. Only files whose git blob changed since the
+// found through .reader/media.json. Only files whose git blob changed since the
 // last sync are downloaded, so a normal sync is one or two small requests.
 // ---------------------------------------------------------------------------
 
@@ -22,7 +22,10 @@ export interface VaultConfig {
   media: { index: string; audioRoot: string; files: string; binary: string[] };
   player?: Record<string, unknown>;
   plan?: { notes: string[]; holidays?: string };
-  progress?: { folder: string };
+  progress?: { folder: string; saveByDefault?: boolean };
+  sources?: { drive: { id: string; folder: string; types: string[]; sync: "on-demand" | "keep" | "ahead" }[]; legacyBooks?: string };
+  devices?: { folder: string };
+  lan?: { enabled: boolean; port: number; service: string };
   practice?: { folder: string; runners?: string[]; topics?: { folderPattern: string; notes: string } };
 }
 export interface VaultData {
@@ -35,7 +38,12 @@ export interface VaultData {
 
 const CONF_KEY = "vault:conf";
 const DATA_KEY = "vault:data";
-const CONFIG_PATH = ".learn/config.json";
+// The vault's Reader folder, like Obsidian's .obsidian/: everything a device needs to set itself up.
+// ".learn/" is the name used before 30 Nov 2026 and is still read.
+export const CONFIG_DIRS = [".reader", ".learn"];
+export const CONFIG_PATHS = CONFIG_DIRS.map((d) => `${d}/config.json`);
+/** The config file of a synced vault copy (".reader/config.json", else the old ".learn/config.json"). */
+export const configPathIn = (files: Record<string, unknown>) => CONFIG_PATHS.find((p) => p in files) || CONFIG_PATHS[0];
 const MAX_FILE = 8e6; // larger text files are left out
 const PARALLEL = 6;
 const TIMEOUT = 30000; // per request: a stalled request fails instead of hanging the sync
@@ -62,7 +70,7 @@ export async function forgetVault() {
 // key and read only when one is opened. Reading the whole vault copy at every start stays small.
 const BIG = 200_000; // characters
 const BIG_KEY = "vault:big:";
-// Only pages: the library reads every other file (.learn/media.json is 0.5 MB) when it is built.
+// Only pages: the library reads every other file (.reader/media.json is 0.5 MB) when it is built.
 const apart = (path: string, text: string) => path.endsWith(".html") && text.length > BIG;
 export async function loadVault(): Promise<VaultData | undefined> {
   const v = await get<VaultData>(DATA_KEY);
@@ -142,7 +150,7 @@ function globRe(p: string): RegExp {
 }
 
 export function wanted(cfg: VaultConfig, path: string): boolean {
-  if (path.startsWith(".learn/")) return path.endsWith(".json");
+  if (CONFIG_DIRS.some((d) => path.startsWith(d + "/"))) return path.endsWith(".json");
   const pf = cfg.progress?.folder;
   if (pf && path.startsWith(pf + "/")) return path.endsWith(".md");
   if (cfg.practice?.runners?.includes(path)) return true; // the practice app's test drivers (driver.py, driver.js, viz)
@@ -185,8 +193,9 @@ export async function syncVault(
     (await gh(c, `/git/blobs/${blobs.get(path)!.sha}`, true)).text();
 
   // the config decides which files are wanted, so it comes first
+  const CONFIG_PATH = CONFIG_PATHS.find((p) => blobs.has(p)) || CONFIG_PATHS[0];
   const cfgEntry = blobs.get(CONFIG_PATH);
-  if (!cfgEntry) throw new Error(`${CONFIG_PATH} is missing in ${c.repo}@${c.branch}.`);
+  if (!cfgEntry) throw new Error(`.reader/config.json is missing in ${c.repo}@${c.branch}.`);
   files[CONFIG_PATH] =
     old[CONFIG_PATH]?.sha === cfgEntry.sha ? old[CONFIG_PATH] : { sha: cfgEntry.sha, text: await fetchText(CONFIG_PATH) };
   const cfg = JSON.parse(files[CONFIG_PATH].text) as VaultConfig;
@@ -236,11 +245,15 @@ const encPath = (p: string) => p.split("/").map(encodeURIComponent).join("/");
  * Reader writes nothing else: any other path is refused here, whatever the token allows.
  * The local copy is updated too, so the next sync does not download the file again.
  */
-export async function putProgressFile(folder: string, path: string, text: string, message: string): Promise<string> {
+export async function putProgressFile(folder: string, path: string, text: string, message: string, ext = ".md"): Promise<string> {
   const c = vaultConf();
   if (!c) throw new Error("Vault not set up (⚙).");
-  if (!folder || !path.startsWith(folder.replace(/\/$/, "") + "/") || !path.endsWith(".md") || path.includes(".."))
-    throw new Error(`Refusing to write ${path}: Reader writes only ${folder}/<device>.md.`);
+  // Reader writes exactly two kinds of file: <progress folder>/<device>.md and .reader/devices/<device>.json
+  const base = folder.replace(/\/$/, "");
+  const allowed = ext === ".md" ? !!base && !base.startsWith(".") && !base.includes("/") : ext === ".json" && base === ".reader/devices";
+  const rest = path.slice(base.length + 1);
+  if (!base || !allowed || !path.startsWith(base + "/") || !path.endsWith(ext) || rest.includes("/") || path.includes(".."))
+    throw new Error(`Refusing to write ${path}: Reader writes only Progress/<device>.md and .reader/devices/<device>.json.`);
   const url = `/contents/${encPath(path)}`;
   for (let attempt = 0; attempt < 2; attempt++) {
     const cur = await gh(c, `${url}?ref=${encodeURIComponent(c.branch)}`, false, { allow404: true });
@@ -260,4 +273,47 @@ export async function putProgressFile(folder: string, path: string, text: string
     return j.commit?.sha || "";
   }
   throw new Error("GitHub kept rejecting the progress file; try again later.");
+}
+
+/** Whether another device's copy may replace this one: same repository and branch, newer, complete enough. */
+export function shouldAdopt(
+  mine: { repo: string; branch: string; commit: string; synced: number; files: Record<string, unknown> },
+  other: { repo: string; branch: string; commit: string; synced: number; files: Record<string, unknown> },
+): boolean {
+  if (mine.repo !== other.repo || mine.branch !== other.branch) return false;
+  if (mine.commit === other.commit || other.synced <= mine.synced) return false;
+  // guard rails: never let a partial or broken copy empty this device's library
+  if (!CONFIG_PATHS.some((p) => p in other.files)) return false;
+  return Object.keys(other.files).length >= Object.keys(mine.files).length / 2;
+}
+
+/**
+ * Same-Wi-Fi sync (phase E): bring this device's copy up to another device's newer copy of the same repository
+ * and branch, without GitHub. `fetchText(path)` reads one file from the other device. Large pages are kept apart
+ * as after a GitHub sync. Returns how many files came over, or null when the other copy is not newer.
+ */
+export async function adoptVaultFrom(
+  other: { repo: string; branch: string; commit: string; synced: number; files: Record<string, string> },
+  fetchText: (path: string) => Promise<string>,
+): Promise<{ changed: number; removed: number } | null> {
+  const mine = await loadVault();
+  if (!mine || !shouldAdopt(mine, other)) return null;
+  const files: VaultData["files"] = {};
+  let changed = 0;
+  for (const [path, sha] of Object.entries(other.files)) {
+    const old = mine.files[path];
+    if (old && old.sha === sha) {
+      files[path] = old;
+      continue;
+    }
+    const text = await fetchText(path);
+    if (apart(path, text)) {
+      await set(BIG_KEY + sha, text);
+      files[path] = { sha, text: "", big: true };
+    } else files[path] = { sha, text };
+    changed++;
+  }
+  const removed = Object.keys(mine.files).filter((p) => !(p in files)).length;
+  await set(DATA_KEY, { ...mine, commit: other.commit, synced: other.synced, files });
+  return { changed, removed };
 }

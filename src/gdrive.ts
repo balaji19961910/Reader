@@ -550,3 +550,44 @@ export async function driveDownload(
 export function registerGoogleDrive(): void {
   registerProvider(googleDrive);
 }
+
+
+/**
+ * Move everything inside one Drive folder into another (server-side: only the parent changes; nothing is deleted
+ * or uploaded again). Used once to move the library from the old "ReaderAppData" folder to "Reader/Books".
+ * Returns how many items moved. Reader can only move what it created (drive.file scope).
+ */
+export async function driveMoveAllChildren(fromFolder: string, toFolder: string): Promise<number> {
+  const fromId = await ensureFolder(fromFolder);
+  const toId = await ensureFolder(toFolder);
+  if (fromId === toId) return 0;
+  let moved = 0;
+  let pageToken: string | undefined;
+  do {
+    const q = encodeURIComponent(`'${fromId}' in parents and trashed=false`);
+    const r = await authFetch(`${API}/files?q=${q}&fields=nextPageToken,files(id,name)&pageSize=1000` + (pageToken ? `&pageToken=${pageToken}` : ""));
+    const j = await r.json();
+    for (const f of j.files || []) {
+      await authFetch(`${API}/files/${f.id}?addParents=${toId}&removeParents=${fromId}&fields=id`, { method: "PATCH" });
+      moved++;
+    }
+    pageToken = j.nextPageToken;
+  } while (pageToken);
+  clearFolderCache();
+  return moved;
+}
+
+/** How many items a Drive folder holds (0 when it does not exist). Does not create the folder. */
+export async function driveFolderCount(path: string): Promise<number> {
+  let parentId = "root";
+  for (const part of path.split("/").filter(Boolean)) {
+    const q = encodeURIComponent(`mimeType='application/vnd.google-apps.folder' and name='${esc(part)}' and '${parentId}' in parents and trashed=false`);
+    const r = await authFetch(`${API}/files?q=${q}&fields=files(id)`);
+    const id = (await r.json()).files?.[0]?.id;
+    if (!id) return 0;
+    parentId = id;
+  }
+  const q = encodeURIComponent(`'${parentId}' in parents and trashed=false`);
+  const r = await authFetch(`${API}/files?q=${q}&fields=files(id)&pageSize=100`);
+  return ((await r.json()).files || []).length;
+}

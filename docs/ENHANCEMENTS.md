@@ -80,7 +80,7 @@ interface PluginContext {
 
 The names follow Obsidian's (`registerMarkdownCodeBlockProcessor`, `registerMarkdownPostProcessor`,
 `addCommand`), so porting the read side of a plugin is mostly copying its render code.
-Plugins are enabled in `.learn/config.json` (`"plugins": ["mermaid", "dataview", "flashcards"]`), so the
+Plugins are enabled in `.reader/config.json` (`"plugins": ["mermaid", "dataview", "flashcards"]`), so the
 choice syncs to every device the same way Obsidian's `community-plugins.json` does.
 
 ### 3.2 Can Obsidian's own plugins be reused?

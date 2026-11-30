@@ -82,6 +82,7 @@ class MainActivity : TauriActivity() {
   }
 
   override fun onDestroy() {
+    try { lan.stop() } catch (_: Exception) {}
     tts?.shutdown()
     tts = null
     controllerFuture?.let { MediaController.releaseFuture(it) }
@@ -223,7 +224,26 @@ class MainActivity : TauriActivity() {
     }.start()
   }
 
+  // same-Wi-Fi sync (LanServer.kt): started and stopped by the page
+  private val lan by lazy { LanServer(this) { name, detail -> dispatchTts(name, detail) } }
+
   inner class Bridge {
+    @JavascriptInterface
+    fun lanStart(port: Int, name: String, kind: String): Int = try { lan.start(port, name, kind) } catch (e: Exception) { -1 }
+
+    @JavascriptInterface
+    fun lanStop() = lan.stop()
+
+    @JavascriptInterface
+    fun lanRespond(id: Long, status: Int, type: String, bodyB64: String) = lan.respond(id, status, type, bodyB64)
+
+    @JavascriptInterface
+    fun lanPeers(): String = lan.peers()
+
+    @JavascriptInterface
+    fun lanFetch(reqId: String, url: String, method: String, headersJson: String, body: String) =
+      lan.fetch(reqId, url, method, headersJson, body)
+
     // --- Study library: native files, player and Android Auto ---
     @JavascriptInterface
     fun studyAvailable(): Boolean = true

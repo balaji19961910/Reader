@@ -1,4 +1,6 @@
 import { makeBook } from "./foliate-js/view.js"; // also registers <foliate-view>
+import { KIND_ICON, devicesWith, elsewhere, onInventories } from "./devices";
+import { setBookImporter } from "./lan";
 import { Overlayer } from "./foliate-js/overlayer.js";
 import { unzipSync, zipSync, strFromU8, strToU8 } from "fflate";
 import { fontFaceCSS, familyFor, isBundled } from "./fonts";
@@ -2705,6 +2707,8 @@ async function importFile(file: File, open = true) {
   await importBytes(file.name, await file.arrayBuffer(), open);
 }
 
+setBookImporter((fileName, data) => importBytes(fileName, data, false)); // books that arrive over Wi-Fi
+
 async function importBytes(fileName: string, data: ArrayBuffer, open = true) {
   const id = `${fileName}-${data.byteLength}`;
 
@@ -2783,6 +2787,45 @@ function childFolders(parent: string, allFolders: string[], books: BookRecord[])
   return [...kids].sort();
 }
 
+/** Where a book is: on this device, in Drive, on other devices (docs/SYNC-DESIGN.md §4). */
+function locationLine(b: { id: string; evicted?: boolean }): string {
+  const parts: string[] = [];
+  parts.push(b.evicted ? `<span title="Freed up on this device; opens from Drive">☁ In Drive</span>` : `<span title="The file is on this device">✓ Here</span>`);
+  if (!b.evicted && isCloudSynced(b.id)) parts.push(`<span title="Also in the Drive book library">☁ Drive</span>`);
+  for (const d of devicesWith(b.id)) parts.push(`<span title="Also on ${escapeHtml(d.device)}">${KIND_ICON[d.kind]} ${escapeHtml(d.device)}</span>`);
+  return parts.join(" · ");
+}
+
+/** Books that exist only on other devices: listed so you know they exist and where. */
+function renderElsewhere(localIds: Set<string>) {
+  bookGrid.querySelectorAll(".elsewhere-head, .book-card.remote").forEach((n) => n.remove());
+  if (currentFolder) return;
+  const list = elsewhere(localIds);
+  if (!list.length) return;
+  const head = document.createElement("div");
+  head.className = "elsewhere-head";
+  head.innerHTML = `<b>On other devices</b> <span>${list.length} book${list.length === 1 ? "" : "s"} not on this device. Get one over the same Wi-Fi, or add it to Drive from that device.</span>`;
+  bookGrid.appendChild(head);
+  for (const { item, on } of list) {
+    const card = document.createElement("div");
+    card.className = "book-card remote";
+    const where = on.map((d) => `${KIND_ICON[d.kind]} ${escapeHtml(d.device)}`).join(", ");
+    card.innerHTML = `
+      <div class="cover"><span>${escapeHtml(item.title)}</span><span class="remote-badge">${on.length === 1 ? `Only on ${escapeHtml(on[0].device)}` : "Other devices"}</span></div>
+      <div class="meta">
+        <div class="t">${escapeHtml(item.title)}</div>
+        <div class="a">${escapeHtml(item.type.toUpperCase())} · ${Math.max(1, Math.round(item.size / 1e6))} MB</div>
+        <div class="loc">${where}</div>
+      </div>
+      <button class="open-btn ghost lan-get" data-lan-get="${escapeHtml(item.id)}" data-from="${escapeHtml(on[0].device)}">Get over Wi-Fi</button>`;
+    card.querySelector(".lan-get")!.addEventListener("click", () => window.dispatchEvent(new CustomEvent("reader-lan-get", { detail: { id: item.id, from: on[0].device, title: item.title } })));
+    bookGrid.appendChild(card);
+  }
+}
+onInventories(() => {
+  if (document.querySelector("#library")?.classList.contains("open")) void refreshLibrary();
+});
+
 async function refreshLibrary() {
   const books = await listBooks();
   const folders = await getFolders();
@@ -2848,6 +2891,7 @@ async function refreshLibrary() {
       <div class="meta">
         <div class="t">${escapeHtml(b.title)}</div>
         <div class="a">${escapeHtml(b.author)}</div>
+        <div class="loc">${locationLine(b)}</div>
         <div class="bar"><span style="width:${Math.round((b.progress ?? 0) * 100)}%"></span></div>
       </div>
       <button class="info" title="Details"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z"/></svg></button>
@@ -2900,6 +2944,7 @@ async function refreshLibrary() {
     });
     bookGrid.appendChild(card);
   }
+  renderElsewhere(new Set(books.map((b) => b.id)));
 }
 
 // Toggle a single book's cloud-library membership from its library card.

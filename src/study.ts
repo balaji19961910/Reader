@@ -2,7 +2,7 @@
 // Study library — chapters, notes, pages and audio from the whatnext vault.
 //
 // Notes and pages come from the vault's git repository (vault.ts); the
-// audio index is .learn/media.json in the same repository, written by
+// audio index is .reader/media.json in the same repository, written by
 // whatnext/tools/reader-library/build_library.py: per chapter its audio files
 // (Drive file ids, voice, version, chapter marks mapped to subtopic IDs such as
 // pol2-06). Old way, still read when no repository is set up: one Drive file,
@@ -21,7 +21,15 @@ import { marked } from "marked";
 import { openDiagram, prepareMermaid } from "./mermaidView";
 import { runQuery } from "./dataview";
 import { allSchedules, grade, isNew, mergeSchedules, next as nextSched, parseCards, queue as cardQueue, schedOf, type Card, type Grade } from "./flashcards";
-import { bigText, forgetVault, loadVault, putProgressFile, setVaultConf, syncVault, vaultConf, type VaultConfig, type VaultData } from "./vault";
+import { loadSyncSettings, saveSyncSettings } from "./cloud";
+import { applyState, collectState } from "./sync";
+import { buildInventory, inventoryFingerprint, parseInventory, renderInventory, setInventories, type Inventory } from "./devices";
+import { getBook as dbGetBook, listBooks } from "./db";
+import { deviceKind } from "./devices";
+import { forget as lanForget, getBook as lanGetBook, importReceived, lanAvailable, openPairing, pair as lanPair, pairedDevices, peerProgress, peerVaultFile, peerVaultIndex, peers as lanPeers, startLan } from "./lan";
+import { adoptVaultFrom } from "./vault";
+import { isCloudSynced } from "./cloud";
+import { bigText, configPathIn, forgetVault, loadVault, putProgressFile, setVaultConf, syncVault, vaultConf, type VaultConfig, type VaultData } from "./vault";
 import { counts as planCounts, dayStart, parseHolidays, parsePlan, today as planToday, type Holiday, type Plan as StudyPlan, type PlanItem } from "./plan";
 import { LOCAL_LANGS, remoteInfo, runLocal, runRemote, warmPython, type Drivers, type Remote, type RunResult } from "./runner";
 import { destroyEditor, editorCode, hasEditor, mountEditor, setEditorCode } from "./practiceEditor";
@@ -34,6 +42,8 @@ import {
   driveFindByName,
   driveToken,
   hasReadAccess,
+  driveFolderCount,
+  driveMoveAllChildren,
 } from "./gdrive";
 
 // ---- library types (as written by build_library.py) ----------------------
@@ -510,6 +520,21 @@ function indexPlans(l: Library) {
 }
 
 /** Every device's progress file in the synced vault → merged into this device (newest wins per key). */
+/** Merge one device's progress into this device (newest change wins per key; furthest reading position). */
+function mergeProgress(d: ProgressData): number {
+  let pos = 0;
+  mergeTicks(d.plan);
+  mergeSchedules(d.cards);
+  if (d.books && Object.keys(d.books).length)
+    void applyState({ version: 1, deviceId: `git:${d.device}`, updatedAt: d.updated, books: d.books as any });
+  for (const [id, p] of Object.entries(d.audio))
+    if (p && typeof p.updated === "number" && (!positions[id] || p.updated > positions[id].updated)) {
+      positions[id] = { t: p.t, dur: p.dur, updated: p.updated, ...(p.finished ? { finished: p.finished } : {}) };
+      pos++;
+    }
+  return pos;
+}
+
 function mergeProgressFiles(v: VaultData, vc: VaultConfig) {
   const folder = (vc.progress?.folder || "Progress") + "/";
   let pos = 0;
@@ -517,15 +542,25 @@ function mergeProgressFiles(v: VaultData, vc: VaultConfig) {
     if (!path.startsWith(folder)) continue;
     const d = parseProgress(f.text);
     if (!d) continue;
-    mergeTicks(d.plan);
-    mergeSchedules(d.cards);
-    for (const [id, p] of Object.entries(d.audio))
-      if (p && typeof p.updated === "number" && (!positions[id] || p.updated > positions[id].updated)) {
-        positions[id] = { t: p.t, dur: p.dur, updated: p.updated, ...(p.finished ? { finished: p.finished } : {}) };
-        pos++;
-      }
+    pos += mergeProgress(d);
   }
   if (pos) savePos();
+  // the other devices' file lists (.reader/devices/<name>.json): where each book is
+  const devDir = (vc.devices?.folder || ".reader/devices") + "/";
+  const invs: Inventory[] = [];
+  for (const [path, f] of Object.entries(v.files)) if (path.startsWith(devDir)) { const i = parseInventory(f.text); if (i) invs.push(i); }
+  setInventories(invs, cleanDevice(deviceName()));
+}
+const DEV_LAST = "devices:last"; // fingerprint of the file list saved last
+/** Publish this device's file list to .reader/devices/<name>.json when it changed (same token, same guard). */
+async function saveInventory(): Promise<void> {
+  const dev = cleanDevice(deviceName());
+  const inv = buildInventory(dev, (await listBooks()) as any, isCloudSynced);
+  const fp = inventoryFingerprint(inv);
+  if (fp === localStorage.getItem(DEV_LAST)) return;
+  const folder = vaultCfg?.devices?.folder || ".reader/devices";
+  await putProgressFile(folder, `${folder}/${dev}.json`, renderInventory(inv), `Files: ${dev}`, ".json");
+  localStorage.setItem(DEV_LAST, fp);
 }
 
 // Saving: only when the user turned it on (needs a token that may write). A burst of changes is one commit.
@@ -536,7 +571,11 @@ let progDirty = false;
 let progTimer = 0;
 let progSaving: Promise<string> | null = null;
 let progStatus = "";
-const progressOn = () => localStorage.getItem(PROG_WRITE) === "1" && !!vaultConf();
+// On by default when the vault says so (.reader/config.json progress.saveByDefault); "0" = turned off on this device.
+const progressOn = () => {
+  const v = localStorage.getItem(PROG_WRITE);
+  return !!vaultConf() && (v === "1" || (v === null && !!vaultCfg?.progress?.saveByDefault));
+};
 function markProgress(soonMs = 10 * 60000) {
   progDirty = true;
   if (!progressOn()) return;
@@ -545,10 +584,16 @@ function markProgress(soonMs = 10 * 60000) {
     progTimer = window.setTimeout(() => void saveProgress(), soonMs);
   }
 }
-function progressData(): ProgressData {
+async function progressData(): Promise<ProgressData> {
   const audio: ProgressData["audio"] = {};
   for (const [id, p] of Object.entries(positions)) if (trackIndex.has(id)) audio[id] = { t: Math.round(p.t), dur: Math.round(p.dur), updated: p.updated, ...(p.finished ? { finished: p.finished } : {}) };
-  return { v: 1, device: cleanDevice(deviceName()), updated: Date.now(), plan: { ...localTicks() }, audio, cards: allSchedules() };
+  let books: ProgressData["books"] = {};
+  try {
+    books = (await collectState()).books as ProgressData["books"]; // EPUB/PDF positions, bookmarks, highlights
+  } catch {
+    /* the book database is not ready: leave books out of this save */
+  }
+  return { v: 1, device: cleanDevice(deviceName()), updated: Date.now(), plan: { ...localTicks() }, audio, cards: allSchedules(), books };
 }
 export function saveProgress(force = false): Promise<string> {
   if (!progSaving) progSaving = doSaveProgress(force).finally(() => (progSaving = null));
@@ -559,10 +604,15 @@ async function doSaveProgress(force: boolean): Promise<string> {
   progTimer = 0;
   if (!progressOn()) return "Saving progress to git is off (⚙).";
   if (!lib) return "";
-  const d = progressData();
+  const d = await progressData();
   const fp = fingerprint(d);
   if (!force && fp === localStorage.getItem(PROG_LAST)) {
     progDirty = false;
+    try {
+      await saveInventory(); // the file list can change without progress (a book added)
+    } catch {
+      /* next save tries again */
+    }
     return "Progress already saved.";
   }
   const path = `${progressFolder()}/${d.device}.md`;
@@ -574,16 +624,66 @@ async function doSaveProgress(force: boolean): Promise<string> {
     },
   });
   try {
-    await putProgressFile(progressFolder(), path, text, `Progress: ${d.device}`);
+    if (force || fp !== localStorage.getItem(PROG_LAST)) await putProgressFile(progressFolder(), path, text, `Progress: ${d.device}`);
     localStorage.setItem(PROG_LAST, fp);
+    await saveInventory();
     localStorage.setItem(PROG_AT, String(Date.now()));
     progDirty = false;
     progStatus = "";
     return `Progress saved to ${path}.`;
   } catch (e: any) {
     progStatus = e?.message || String(e);
+    if (/can only read/.test(progStatus)) localStorage.setItem(PROG_WRITE, "0"); // read-only token: stop trying
     return progStatus;
   }
+}
+
+// ---- setup from .reader/config.json: Drive sources, the books folder, one card for what is missing ----------
+const booksFolder = () => vaultCfg?.sources?.drive?.find((s) => s.id === "books")?.folder || "";
+const SETUP_MOVE = "setup:moveBooks"; // "1" = the old book folder still has the library: offer the move
+/** Point the book library's Drive sync at the books source of the vault (once Drive is connected). */
+async function applySources() {
+  const folder = booksFolder();
+  if (!folder || !driveConnected()) return;
+  const s = loadSyncSettings();
+  const legacy = vaultCfg?.sources?.legacyBooks || "ReaderAppData";
+  let changed = false;
+  if (s.provider !== "gdrive") (s.provider = "gdrive"), (changed = true);
+  if (!s.auto) (s.auto = true), (changed = true);
+  if (!s.content) (s.content = true), (changed = true);
+  if (s.folder !== folder) {
+    if (s.folder === legacy && localStorage.getItem(SETUP_MOVE) !== "0") {
+      try {
+        const n = await driveFolderCount(legacy);
+        if (n > 0) localStorage.setItem(SETUP_MOVE, "1"); // ask before moving anything
+        else (s.folder = folder), (changed = true);
+      } catch {
+        /* offline: decide next time */
+      }
+    } else (s.folder = folder), (changed = true);
+  }
+  if (changed) saveSyncSettings(s);
+}
+async function moveBooks() {
+  const folder = booksFolder();
+  const legacy = vaultCfg?.sources?.legacyBooks || "ReaderAppData";
+  const n = await driveMoveAllChildren(legacy, folder);
+  const s = loadSyncSettings();
+  s.folder = folder;
+  saveSyncSettings(s);
+  localStorage.setItem(SETUP_MOVE, "0");
+  return `Moved ${n} item${n === 1 ? "" : "s"} from ${legacy} to ${folder} in Drive.`;
+}
+function setupCard(): string {
+  if (!vaultConf()) return "";
+  const steps: string[] = [];
+  if (!driveConnected() || !hasReadAccess())
+    steps.push(`<div class="su-step"><span>☁ <b>Connect Google Drive</b> for audio, PDFs and books${booksFolder() ? ` (${esc(booksFolder())})` : ""}.</span><button class="open-btn" data-act="connect">Connect</button></div>`);
+  if (localStorage.getItem(SETUP_MOVE) === "1")
+    steps.push(`<div class="su-step"><span>📚 Your books are in <b>${esc(vaultCfg?.sources?.legacyBooks || "ReaderAppData")}</b>. Move them to <b>${esc(booksFolder())}</b>? Drive moves them in place: nothing is deleted or uploaded again.</span><button class="open-btn" data-act="move-books">Move</button><button class="open-btn ghost" data-act="move-books-no">Not now</button></div>`);
+  if (progStatus && /can only read/.test(progStatus))
+    steps.push(`<div class="su-step"><span>📈 Progress stays on this device: the GitHub token can only read. Give it Contents: Read and write to share progress.</span></div>`);
+  return steps.length ? `<div class="su-card" role="region" aria-label="Set up"><div class="pl-kicker">Set up</div>${steps.join("")}</div>` : "";
 }
 function progressLine(): string {
   if (!vaultConf()) return "Progress is kept on this device. Set up the vault repository (⚙) to share it.";
@@ -605,7 +705,7 @@ function parseLibrary(bytes: Uint8Array): Library {
 
 /** Notes, pages and chapters from the synced vault (git) + its media index. */
 function libraryFromVault(v: VaultData): Library {
-  const cfgText = v.files[".learn/config.json"]?.text;
+  const cfgText = v.files[configPathIn(v.files)]?.text;
   const vc = JSON.parse(cfgText || "{}") as VaultConfig;
   vaultCfg = vc;
   mergeProgressFiles(v, vc);
@@ -615,7 +715,7 @@ function libraryFromVault(v: VaultData): Library {
     const name = path.split("/").pop() as keyof Drivers;
     if (v.files[path]) drivers[name] = v.files[path].text;
   }
-  const media = JSON.parse(v.files[vc.media?.index || ".learn/media.json"]?.text || "{}");
+  const media = JSON.parse(v.files[vc.media?.index || ".reader/media.json"]?.text || "{}");
   const areaOf = (p: string) => vc.areas?.find((a) => p.startsWith(a.folder + "/"))?.id || "";
   const notes: Note[] = [];
   const pages: Page[] = [];
@@ -671,16 +771,25 @@ export function refreshLibrary(force = false): Promise<string> {
 
 async function doRefresh(force: boolean): Promise<string> {
   if (vaultConf()) {
-    const r = await syncVault((done, total) => {
+    let r: Awaited<ReturnType<typeof syncVault>>;
+    try {
+      r = await syncVault((done, total) => {
       if (total > 3 && (done === 0 || done % 10 === 0 || done === total)) {
         statusLine = `Syncing notes from git… ${done}/${total}`;
         if (stack.includes("home")) renderHome();
       }
     });
+    } catch (e: any) {
+      // no internet (or GitHub down): try paired devices on the same Wi-Fi
+      const offline = /fetch|network|did not answer|Failed|timed out|offline/i.test(String(e?.message || e)) ? await wifiFallback() : null;
+      if (offline) return offline;
+      throw e;
+    }
     if (r.upToDate && lib && !force) return `Notes up to date (${r.data.commit.slice(0, 7)}).`;
     const l = libraryFromVault(r.data);
     indexLibrary(l);
     pushCatalog();
+    void applySources().then(() => stack.includes("home") && renderHome());
     if (progressOn()) void saveProgress().then(() => stack.includes("home") && tab === "plan" && renderHome());
     return r.upToDate
       ? `Notes up to date (${r.data.commit.slice(0, 7)}).`
@@ -1187,7 +1296,7 @@ export async function openStudy() {
 }
 
 function closeStudy() {
-  if (progDirty && progressOn()) void saveProgress();
+  if (progressOn()) void saveProgress();
   stack.length = 0;
   for (const s of SCREENS) $(`#study-${s}`).classList.remove("open");
   $("#study-player").classList.remove("in-study");
@@ -1272,6 +1381,8 @@ function renderHome() {
   else if (tab === "plan") renderPlan(body);
   else renderDownloads(body);
   if (hubRow) body.insertAdjacentHTML("afterbegin", hubRow);
+  const su = setupCard();
+  if (su) body.insertAdjacentHTML("afterbegin", su);
 }
 
 function chapterRow(c: Chapter): string {
@@ -1426,7 +1537,7 @@ function blockHtml(pi: number, bi: number): string {
 function renderPlan(body: HTMLElement) {
   const ps = plansInArea();
   if (!ps.length) {
-    body.innerHTML = `<p class="st-note">No plan notes${area ? ` in ${esc(area)}` : ""}. List them under <code>plan.notes</code> in <code>.learn/config.json</code>: a note with <code>## Month N</code> headings and <code>- [ ]</code> lines.</p>`;
+    body.innerHTML = `<p class="st-note">No plan notes${area ? ` in ${esc(area)}` : ""}. List them under <code>plan.notes</code> in <code>.reader/config.json</code>: a note with <code>## Month N</code> headings and <code>- [ ]</code> lines.</p>`;
     return;
   }
   const now = Date.now();
@@ -1628,6 +1739,82 @@ async function runCode() {
     running = false;
     if (btn) (btn.disabled = false), (btn.textContent = `Run ${p.tests.length} test${p.tests.length === 1 ? "" : "s"}`);
   }
+}
+
+// ---- same-Wi-Fi sync (lan.ts) -----------------------------------------------------------------------------
+let lanState = "";
+async function startWifiSync() {
+  if (!lanAvailable() || vaultCfg?.lan?.enabled === false) return;
+  lanState = await startLan(
+    {
+      device: () => cleanDevice(deviceName()),
+      kind: () => deviceKind(),
+      inventory: async () => buildInventory(cleanDevice(deviceName()), (await listBooks()) as any, isCloudSynced),
+      bookBytes: async (id) => {
+        const b = await dbGetBook(id);
+        return b && !b.evicted && b.data?.byteLength ? b.data : null;
+      },
+      vaultIndex: async () => {
+        const v = await loadVault();
+        return v ? { repo: v.repo, branch: v.branch, commit: v.commit, synced: v.synced, files: Object.fromEntries(Object.entries(v.files).map(([p, f]) => [p, f.sha])) } : null;
+      },
+      vaultFile: async (path) => {
+        const f = (await loadVault())?.files[path];
+        return f ? (f.big ? await bigText(f.sha) : f.text) : null;
+      },
+      progress: () => progressData(),
+      importBook: importReceived,
+    },
+    vaultCfg?.lan?.port || 8790,
+  ).catch((e) => String(e?.message || e));
+}
+/** No internet: bring notes and progress from paired devices on the same Wi-Fi. */
+async function wifiFallback(): Promise<string | null> {
+  if (!lanAvailable() || !pairedDevices().length) return null;
+  const notes: string[] = [];
+  for (const peer of pairedDevices()) {
+    try {
+      const idx = await peerVaultIndex(peer);
+      const r = await adoptVaultFrom(idx, (p) => peerVaultFile(peer, p));
+      const d = parseProgress("```json\n" + JSON.stringify(await peerProgress(peer)) + "\n```");
+      if (d && mergeProgress(d)) savePos();
+      if (r) {
+        const v = await loadVault();
+        if (v) indexLibrary(libraryFromVault(v));
+        notes.push(`${r.changed} file${r.changed === 1 ? "" : "s"} from ${peer}`);
+      } else notes.push(`progress from ${peer}`);
+    } catch {
+      /* not on this Wi-Fi now */
+    }
+  }
+  return notes.length ? `No internet: synced over Wi-Fi (${notes.join(", ")}).` : null;
+}
+window.addEventListener("lan-paired", (e) => {
+  toast(`Paired with ${(e as CustomEvent).detail?.device}.`);
+  if (!$("#study-sheet").hidden) openSheet();
+});
+window.addEventListener("reader-lan-get", (e) => {
+  const { id, from, title } = (e as CustomEvent).detail;
+  toast(`Getting “${title}” from ${from}…`);
+  void lanGetBook(from, id, (done, total) => {
+    statusLine = `Getting “${title}” from ${from}: ${Math.round((100 * done) / total)}%`;
+  })
+    .then((t) => toast(`“${t}” is now on this device.`))
+    .catch((err) => toast(String(err?.message || err)));
+});
+async function wifiSection(): Promise<string> {
+  if (!lanAvailable()) return `<label class="st-label">Devices on this Wi-Fi</label><p class="st-note">Available in the Android and Mac apps.</p>`;
+  const paired = pairedDevices();
+  const seen = (await lanPeers().catch(() => [])).filter((p) => p.name !== cleanDevice(deviceName()));
+  return `<label class="st-label">Devices on this Wi-Fi</label>
+    <p class="st-note">This device: <b>${esc(cleanDevice(deviceName()))}</b> · ${esc(lanState || "starting…")} · port ${vaultCfg?.lan?.port || 8790}. Paired devices copy books and, without internet, notes and progress.</p>
+    ${paired.map((p) => `<div class="su-step"><span>🔗 ${esc(p)} ${seen.some((s) => s.name === p) ? "· on this Wi-Fi" : ""}</span><button class="open-btn ghost" data-act="lan-forget" data-peer="${esc(p)}">Forget</button></div>`).join("")}
+    ${seen.filter((s) => !paired.includes(s.name)).map((s) => `<div class="su-step"><span>📡 ${esc(s.name)} (${esc(s.kind)}) · not paired</span><button class="open-btn ghost" data-act="lan-fill" data-addr="${esc((s.addresses.find((a) => /^\d+\.\d+\.\d+\.\d+$/.test(a)) || s.addresses[0]) + ":" + s.port)}">Pair</button></div>`).join("")}
+    <div class="st-actions"><button class="open-btn ghost" data-act="lan-code">Show a pairing code</button></div>
+    <p class="st-note" id="lan-code-out"></p>
+    <input class="st-input" id="lan-addr" placeholder="other device's address, e.g. 192.168.1.5:8790" autocomplete="off" spellcheck="false" aria-label="Other device's address">
+    <input class="st-input" id="lan-pin" placeholder="6-digit code shown on the other device" inputmode="numeric" maxlength="6" autocomplete="off" aria-label="Pairing code">
+    <div class="st-actions"><button class="open-btn ghost" data-act="lan-pair">Pair</button></div>`;
 }
 
 let reviewQ: Card[] = [];
@@ -1933,9 +2120,10 @@ function openSheet() {
     <p class="st-note">Audio and PDFs still come from Google Drive.</p>
     <label class="st-label">Progress (plan ticks, listening, card reviews)</label>
     <input class="st-input" id="progress-device" placeholder="device name" value="${esc(cleanDevice(deviceName()))}" autocomplete="off" spellcheck="false" aria-label="Device name">
-    <label class="st-check"><input type="checkbox" data-act="progress-toggle" ${localStorage.getItem("progress:write") === "1" ? "checked" : ""} ${vaultConf() ? "" : "disabled"}> Save progress to git as <code>${esc(progressFolder())}/${esc(cleanDevice(deviceName()))}.md</code></label>
+    <label class="st-check"><input type="checkbox" data-act="progress-toggle" ${progressOn() ? "checked" : ""} ${vaultConf() ? "" : "disabled"}> Save progress to git as <code>${esc(progressFolder())}/${esc(cleanDevice(deviceName()))}.md</code></label>
     <p class="st-note">Needs a token with Contents: <b>Read and write</b>. Reader writes only that one file. ${esc(progressLine())}</p>
     ${progressOn() ? `<div class="st-actions"><button class="open-btn ghost" data-act="progress-save">Save progress now</button></div>` : ""}
+    <div id="lan-section"></div>
     <label class="st-label">Running code</label>
     <p class="st-note">Python and JavaScript run on this device. Time limit per run:</p>
     <div class="chip-row st-wrap">${[5, 10, 30].map((n) => `<button class="chip ${runLimit() === n * 1000 ? "on" : ""}" data-runlimit="${n}">${n} s</button>`).join("")}</div>
@@ -1950,6 +2138,10 @@ function openSheet() {
     </div>
     <p class="st-note">${lib ? `${lib.version === 2 ? "Synced" : "Library built"} ${new Date(lib.built * 1000).toLocaleString()} · ${lib.chapters.length} chapters · ${lib.notes.length} notes` : "No library loaded."}</p>`;
   $("#study-sheet").hidden = false;
+  void wifiSection().then((h) => {
+    const box = document.getElementById("lan-section");
+    if (box) box.innerHTML = h;
+  });
 }
 
 // ---- events ---------------------------------------------------------------------------
@@ -1957,6 +2149,7 @@ async function connect() {
   try {
     await driveConnect();
     statusLine = await refreshLibrary(true);
+    await applySources();
   } catch (e: any) {
     statusLine = e?.message || String(e);
   }
@@ -2052,6 +2245,45 @@ async function onClick(e: MouseEvent) {
   }
   if (d.act === "note-cards" && noteOpen) return startReview(cardsByNote.get(noteOpen.path) || [], noteOpen.title);
   if (d.act === "connect") return void connect();
+  if (d.act === "lan-code") {
+    const out = document.getElementById("lan-code-out");
+    if (out) out.innerHTML = `Pairing code: <b class="lan-code">${openPairing()}</b> · type it on the other device within 5 minutes.`;
+    return;
+  }
+  if (d.act === "lan-fill") {
+    ($("#lan-addr") as unknown as HTMLInputElement).value = d.addr || "";
+    ($("#lan-pin") as unknown as HTMLInputElement).focus();
+    return;
+  }
+  if (d.act === "lan-pair") {
+    const addr = ($("#lan-addr") as unknown as HTMLInputElement).value.trim();
+    const pin = ($("#lan-pin") as unknown as HTMLInputElement).value.trim();
+    if (!/^[\w.-]+:\d+$/.test(addr) || !/^\d{6}$/.test(pin)) return toast("Enter the address (host:port) and the 6-digit code.");
+    try {
+      toast(`Paired with ${await lanPair(addr, pin)}.`);
+    } catch (err: any) {
+      toast(err?.message || String(err));
+    }
+    return openSheet();
+  }
+  if (d.act === "lan-forget" && d.peer) {
+    lanForget(d.peer);
+    return openSheet();
+  }
+  if (d.act === "move-books") {
+    statusLine = "Moving books in Drive…";
+    renderHome();
+    try {
+      statusLine = await moveBooks();
+    } catch (err: any) {
+      statusLine = err?.message || String(err);
+    }
+    return renderHome();
+  }
+  if (d.act === "move-books-no") {
+    localStorage.setItem(SETUP_MOVE, "0");
+    return renderHome();
+  }
   if (d.act === "vault-save") {
     const repo = ($("#vault-repo") as unknown as HTMLInputElement).value.trim().replace(/^https:\/\/github\.com\//, "").replace(/\.git$/, "");
     const branch = ($("#vault-branch") as unknown as HTMLInputElement).value.trim() || "main";
@@ -2284,13 +2516,14 @@ export function initStudy() {
       void reconcileDownloads().then(rerender);
     } else {
       savePos();
-      if (progDirty && progressOn()) void saveProgress();
+      if (progressOn()) void saveProgress(); // also book reading; no commit when nothing changed
     }
   });
   window.addEventListener("pagehide", () => savePos());
 
   // Android: the native player may already be playing (e.g. started from the car)
   void loadCachedLibrary().then(async () => {
+    void startWifiSync();
     mergeNativePositions();
     await reconcileDownloads();
     pushCatalog();

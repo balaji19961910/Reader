@@ -27,7 +27,7 @@ and runs them.
 - One library ordered as **Area → Subject → Chapter → Subtopic**, with notes, pages, audio and cards side by side.
 - **Text in git, big files in Drive.** A note links a file by name, so a file can move between git and Drive
   without any note changing.
-- **Same configuration on every device.** It lives in the vault (`.learn/config.json`), not in app settings.
+- **Same configuration on every device.** It lives in the vault (`.reader/config.json`), not in app settings.
 - **Obsidian parity for reading:** callouts, wikilinks, embeds, Mermaid, Dataview, Spaced Repetition cards.
 - **Offline first.** After a sync, notes, diagrams, queries and cards work with no network. Audio plays only
   from local files, under fixed download rules.
@@ -46,9 +46,9 @@ and runs them.
 flowchart LR
   subgraph Mac["Mac (author)"]
     OB["Obsidian"] -->|edit| VAULT["whatnext vault"]
-    BUILD["build_library.py"] -->|reads| CFG[".learn/config.json"]
+    BUILD["build_library.py"] -->|reads| CFG[".reader/config.json"]
     BUILD -->|ffprobe + Drive ids| DRV
-    BUILD -->|writes| MEDIA[".learn/media.json"]
+    BUILD -->|writes| MEDIA[".reader/media.json"]
   end
   subgraph iPad
     OBI["Obsidian + Obsidian Git"]
@@ -82,15 +82,15 @@ Two stores, one direction each:
 
 - **git** holds every text file. Reader reads it through the GitHub REST API. With a read-and-write token it
   also writes its own progress file there, and nothing else.
-- **Drive** holds the binaries. Reader downloads them by **file id**. The ids come from `.learn/media.json`,
+- **Drive** holds the binaries. Reader downloads them by **file id**. The ids come from `.reader/media.json`,
   so nothing is uploaded twice and Reader never searches the whole Drive.
 
 ## 4. Components
 
 | Component | Where | Responsibility |
 |---|---|---|
-| Vault config | `whatnext/.learn/config.json` | Areas and their folders, skipped folders, text and binary globs, Drive folder names, audio kinds and play order, player defaults |
-| Media builder | `whatnext/tools/reader-library/build_library.py` | Copies git-ignored binaries to Drive → `Study Files/<same path>`. Reads Drive ids (xattr, then the DriveFS database). Probes duration and chapter marks (cached). Parses the chapter table. Writes `.learn/media.json` only when its content changes. |
+| Vault config | `whatnext/.reader/config.json` | Areas and their folders, skipped folders, text and binary globs, Drive folder names, audio kinds and play order, player defaults |
+| Media builder | `whatnext/tools/reader-library/build_library.py` | Copies git-ignored binaries to Drive → `Study Files/<same path>`. Reads Drive ids (xattr, then the DriveFS database). Probes duration and chapter marks (cached). Parses the chapter table. Writes `.reader/media.json` only when its content changes. |
 | Git sync | `src/vault.ts` | Branch head → recursive tree → raw blobs for changed shas only; 6 in parallel, 30 s timeout per request; stored as one IndexedDB record |
 | Library model | `src/study.ts` | Builds notes, pages and chapters from the vault copy and the media index. Indexes tracks, notes by name and cards. Falls back to the older single Drive file when no repository is set up. |
 | Markdown renderer | `src/study.ts` | Obsidian syntax → Markdown (fences protected first), `marked`, then DOM passes: callouts, heading keys, subtopic-ID anchors, note links |
@@ -105,12 +105,15 @@ Two stores, one direction each:
 | Runner | `src/runner.ts`, `src/pyWorker.ts`, `src/jsWorker.ts` | Builds the same files as `server.py prepare()` with the practice app's own `driver.py` / `driver.js` from git; runs them in a worker with a hard time limit; parses the driver protocol; compares like `server.py compare()`. Java and Rust go to the Mac runner. |
 | Editor | `src/practiceEditor.ts` | Its own CodeMirror view; drafts are kept per problem and language on the device |
 | Mac runner | `whatnext/practice/server.py` (`RemoteHandler`) | Opt-in second listener (port 8778) when `PRACTICE_REMOTE_TOKEN` is set: only `GET /api/remote/info` and `POST /api/remote/run`, Bearer token compared in constant time, never saves code or history |
+| Sources and setup | `src/study.ts` `applySources`, `setupCard` | Reads `.reader/config.json` `sources`; points book sync at `Reader/Books`; one **Set up** card for what is missing |
+| Device file lists | `src/devices.ts` | `.reader/devices/<name>.json` (ids, names, sizes; no paths); location marks in the Library |
+| Same-Wi-Fi sync | `src/lan.ts`, `src-tauri/src/lan.rs`, `LanServer.kt` | Pairing, signed requests, chunked book copy, offline vault and progress from paired devices ([SYNC-DESIGN.md](SYNC-DESIGN.md) §7) |
 | Tracker import | `whatnext/tools/learntrack-import/import.mjs` | One-way copy of the study-tracker materials into the vault: Reading Plan note, Holidays note, study pages with their pictures inside them |
 | Native audio | `StudyStore.kt`, `StudyService.kt`, `MainActivity.kt` | Downloads with a Bearer token; Media3 ExoPlayer in a `MediaLibraryService`; Android Auto browse tree; positions in SharedPreferences |
 
 ## 5. Data model
 
-### 5.1 `.learn/config.json` (excerpt)
+### 5.1 `.reader/config.json` (excerpt)
 
 ```json
 {
@@ -119,7 +122,7 @@ Two stores, one direction each:
     { "id": "FAANG", "folder": "faang-staff-engineer-prep", "home": "faang-staff-engineer-prep/dashboard.md" }
   ],
   "text":  ["*.md", "*.html", "*.css", "*.svg", "*.json"],
-  "media": { "index": ".learn/media.json", "audioRoot": "UPSC Audio", "files": "Study Files",
+  "media": { "index": ".reader/media.json", "audioRoot": "UPSC Audio", "files": "Study Files",
              "binary": ["*.pdf", "*.m4b", "*.mp3", "*.m4a", "*.mp4", "*.epub"] },
   "audio": { "preferredKinds": [12, 1, 3, 13, 2, 4] },
   "player": { "voice": "Ava", "keepAhead": 2, "capMB": 2048, "evictDays": 7, "wifiOnly": true },
@@ -131,7 +134,7 @@ Two stores, one direction each:
 
 The config holds no machine paths. Drive folders are named from *My Drive*, vault folders from the vault root.
 
-### 5.2 `.learn/media.json`
+### 5.2 `.reader/media.json`
 
 ```text
 { version, built,
@@ -194,7 +197,7 @@ plan_done: 12            chapters_finished: 3            cards_reviewed: 340    
 
 - An **item key** is a hash of the plan note path, the block heading, the section heading and the item text.
   Editing an item's text starts it again as not done.
-- The folder is outside the dot-folder `.learn/` on purpose: Obsidian hides dot-folders, and the vault's
+- The folder is outside the dot-folder `.reader/` on purpose: Obsidian hides dot-folders, and the vault's
   `Progress/00 Progress.md` dashboard lists every device with Dataview.
 
 ## 6. Flows
@@ -209,7 +212,7 @@ flowchart TD
   C --> D["Run build_library.py"]
   D --> E["PDFs ignored by git → copied to Drive → Study Files/"]
   D --> F["Drive ids · ffprobe marks · chapter table"]
-  F --> G[".learn/media.json (written only if changed)"]
+  F --> G[".reader/media.json (written only if changed)"]
   G --> P
   E -.->|"ids appear after Drive uploads;<br/>run again later"| D
 ```
@@ -222,7 +225,7 @@ flowchart TD
   H --> U{"Same as stored commit?"}
   U -- yes --> DONE["'Notes up to date' — no more requests"]
   U -- no --> T["GET git/trees/{tree}?recursive=1"]
-  T --> C["Fetch .learn/config.json (if its sha changed)"]
+  T --> C["Fetch .reader/config.json (if its sha changed)"]
   C --> W["Pick wanted paths:<br/>inside an area · text glob · not binary · not skipped"]
   W --> X["Reuse files whose sha is unchanged"]
   X --> Y["Fetch changed blobs (raw), 6 at a time"]
@@ -384,7 +387,7 @@ sequenceDiagram
 |---|---|---|
 | How notes reach the app | GitHub REST (tree + blobs), not a Drive bundle | Changes reach the phone on the next sync, with no Mac build step and no full re-download. The API sends CORS headers, so the same code runs in the WebView and the browser. |
 | Git client | Plain REST, not isomorphic-git | Read-only access needs three endpoints. No pack files, no extra library. |
-| Binary lookup | Drive file id in `.learn/media.json` | Reader never needs to list or search Drive. Files keep their place, and links work by name. |
+| Binary lookup | Drive file id in `.reader/media.json` | Reader never needs to list or search Drive. Files keep their place, and links work by name. |
 | Who writes notes | Only Obsidian | No merge conflicts, and the phone's Obsidian Git stays pull-only. |
 | Review and progress state | One file per device in git, newest change wins per key | No device edits another's file, so git never merges. Dataview on the iPad can read the summary. |
 | Where progress goes | `Progress/` at the vault root, Markdown with a `json` block | Obsidian hides dot-folders; Markdown properties are what Dataview reads. |
@@ -410,6 +413,8 @@ sequenceDiagram
 - **Code run on the device** runs in a worker with no page access. The JavaScript worker has `fetch`,
   `XMLHttpRequest`, `WebSocket`, `importScripts`, `indexedDB`, `caches` removed. Python runs inside WebAssembly.
   The time limit is enforced by ending the worker; there is no separate memory limit beyond the browser's own.
+- **Same-Wi-Fi sync** listens only while the app runs, answers only paired devices (signed requests, 2-minute window),
+  and closes pairing after 5 wrong codes. Traffic is plain HTTP on the local network; see SYNC-DESIGN.md §8b.
 - **Device name** is the progress file's name. Use a plain label ("phone", "mac"), not a host name.
 - **Google scopes:** `drive.file` (book sync) and `drive.readonly`. The second is needed because Drive for desktop,
   not Reader, uploaded the audio. Reader reads only ids listed in the media index.

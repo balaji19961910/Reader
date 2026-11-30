@@ -1,3 +1,5 @@
+mod lan;
+
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 // Emitter/Manager are only used by the macOS/iOS-gated file-open + media-key code.
@@ -300,7 +302,12 @@ pub fn run() {
             read_file_bytes,
             set_media_keys,
             desktop_oauth,
-            oauth_refresh
+            oauth_refresh,
+            lan::lan_start,
+            lan::lan_stop,
+            lan::lan_respond,
+            lan::lan_peers,
+            lan::lan_fetch
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")

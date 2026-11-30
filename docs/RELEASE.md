@@ -8,7 +8,7 @@ How Reader is versioned, built, signed and shipped, and what the vault needs bef
 flowchart TD
   A["Changes committed on a branch"] --> B["Checks: npm run build · Dataview / Mermaid / card checks"]
   B --> C{"Vault changed?<br/>new audio or PDFs"}
-  C -- yes --> D["build_library.py → commit + push .learn/media.json"]
+  C -- yes --> D["build_library.py → commit + push .reader/media.json"]
   C -- no --> E
   D --> E["./release/release.sh [--minor | --major]"]
   E --> F["version.mjs: bump + stamp version files"]
@@ -48,7 +48,7 @@ history in [`release/version.json`](../release/version.json).
       Mac runner) Java run of one problem.
 - [ ] `dist/pyodide/` exists after the build (Python on the device needs it).
 - [ ] If audio or PDFs changed in Drive: run `build_library.py`, check that its "not uploaded yet" list is empty,
-      commit and push `.learn/media.json`.
+      commit and push `.reader/media.json`.
 - [ ] Before you push the vault, check that origin has no newer "vault backup" commits from a phone or iPad.
       Pull first if it does.
 - [ ] `src-tauri/gen/android/keystore.properties` exists (signed APK), see §5.

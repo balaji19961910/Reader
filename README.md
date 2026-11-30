@@ -37,9 +37,15 @@ Open **Study** (graduation-cap button in the Library), then **⚙**:
 2. **Save and sync.** The first sync downloads about 300 files. After that, a sync downloads only changed files.
 3. **Connect Google Drive** (for audio and PDFs). The app asks for read access to your Drive files, because the
    audio is uploaded by Drive for desktop, not by Reader.
-4. **Progress (optional):** give the device a short name (`phone`, `mac`) and tick **Save progress to git**.
+4. **Progress** is saved to git automatically (turned off by itself if the token can only read). Each device gets a
+   short name (`phone`, `mac`; change it in ⚙).
    Plan ticks, listening positions and card reviews then reach your other devices on their next sync, and the
    vault's `Progress/00 Progress.md` shows them in Obsidian.
+
+Everything else comes from the vault's `.reader/` folder (like Obsidian's `.obsidian/`): the Drive folders for audio,
+PDFs, books (`Reader/Books`) and APKs, the plan, the practice problems. A **Set up** card in Study lists anything still
+missing. Devices on the same Wi-Fi can pair (⚙ → Devices on this Wi-Fi) to copy books and, without internet, sync notes
+and progress ([docs/SYNC-DESIGN.md](docs/SYNC-DESIGN.md)).
 
 The **Plan** tab shows today's reading from the vault's Reading Plan: the next chapter of each book and the pages
 a day that finish the month's block on time.
@@ -89,8 +95,8 @@ Reader reads two files that live in the vault repository:
 
 | File | Written by | Purpose |
 |---|---|---|
-| `.learn/config.json` | you (by hand) | Areas, folders, which files are text and which are binary, Drive folder names, audio kinds, player defaults |
-| `.learn/media.json` | `tools/reader-library/build_library.py` | Chapters with their audio (Drive file ids, voices, chapter marks), and other Drive files such as PDFs |
+| `.reader/config.json` | you (by hand) | Areas, folders, which files are text and which are binary, Drive folder names, audio kinds, player defaults |
+| `.reader/media.json` | `tools/reader-library/build_library.py` | Chapters with their audio (Drive file ids, voices, chapter marks), and other Drive files such as PDFs |
 | `UPSC/zz Guide/Plan and Method/Reading Plan.md` | you (first copy imported by `tools/learntrack-import/import.mjs`) | 12 monthly blocks, one `- [ ]` per book chapter with its pages; `plan-start` and `plan-block-days` set the dates |
 | `Progress/<device>.md` | Reader, one file per device | Plan ticks, audio finished and positions, card schedules (summary + a `json` block) |
 
@@ -98,8 +104,8 @@ After you add audio or PDFs, run the builder on the Mac (Drive for desktop must 
 
 ```bash
 python3 tools/reader-library/build_library.py --dry-run   # summary only
-python3 tools/reader-library/build_library.py             # writes .learn/media.json
-git add .learn/media.json && git commit -m "Media index" && git push
+python3 tools/reader-library/build_library.py             # writes .reader/media.json
+git add .reader/media.json && git commit -m "Media index" && git push
 ```
 
 Notes need no build step: push them, and Reader picks them up on the next sync.

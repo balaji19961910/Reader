@@ -26,6 +26,14 @@ export interface ProgressData {
   plan: Record<string, Tick>;
   audio: Record<string, AudioPos>;
   cards: Record<string, Sched>;
+  books?: Record<string, BookProgress>; // EPUB/PDF reading state per book id (sync.ts BookState)
+}
+/** The part of a book's state that travels in git (sync.ts BookState). */
+export interface BookProgress {
+  title?: string;
+  progress?: number;
+  updatedAt: number;
+  [k: string]: unknown;
 }
 
 const TICKS = "study:plan";
@@ -87,7 +95,7 @@ export function parseProgress(text: string): ProgressData | null {
   try {
     const d = JSON.parse(m[1]);
     if (d?.v !== 1 || typeof d.device !== "string") return null;
-    return { v: 1, device: d.device, updated: d.updated || 0, plan: d.plan || {}, audio: d.audio || {}, cards: d.cards || {} };
+    return { v: 1, device: d.device, updated: d.updated || 0, plan: d.plan || {}, audio: d.audio || {}, cards: d.cards || {}, books: d.books || {} };
   } catch {
     return null;
   }
@@ -115,6 +123,7 @@ export function renderProgress(d: ProgressData, L: Labels): string {
     .sort((a, b) => b[1].updated - a[1].updated)
     .slice(0, 10);
   const reviewed = Object.values(d.cards).filter((s) => s.reps > 0 || s.at).length;
+  const reading = Object.values(d.books || {}).filter((b) => (b.progress ?? 0) > 0).sort((a, b) => b.updatedAt - a.updatedAt);
   const line = (s: string | null) => (s || "(no longer in the vault)").replace(/[\[\]|]/g, " ").replace(/\s+/g, " ").trim();
   const L1 = [
     "---",
@@ -123,6 +132,7 @@ export function renderProgress(d: ProgressData, L: Labels): string {
     `plan_done: ${ticked.length}`,
     `chapters_finished: ${finished.length}`,
     `cards_reviewed: ${reviewed}`,
+    `books_reading: ${reading.length}`,
     "tags: [progress]",
     "---",
     "",
@@ -143,6 +153,10 @@ export function renderProgress(d: ProgressData, L: Labels): string {
     "## Listening now",
     "",
     ...(listening.length ? listening.map(([id, p]) => `- ${line(L.track(id))} · ${mmss(p.t)} of ${mmss(p.dur)}`) : ["Nothing in progress."]),
+    "",
+    `## Reading (${reading.length})`,
+    "",
+    ...(reading.length ? reading.slice(0, 30).map((b) => `- ${line(String(b.title || "Untitled"))} · ${Math.round((b.progress || 0) * 100)}%`) : ["No books opened yet."]),
     "",
     `## Flashcards`,
     "",
@@ -166,5 +180,5 @@ function jsonLines(d: ProgressData): string {
     const ks = Object.keys(o).sort();
     return ks.length ? "{\n" + ks.map((k) => `    ${JSON.stringify(k)}: ${JSON.stringify(o[k])}`).join(",\n") + "\n  }" : "{}";
   };
-  return `{\n  "v": 1,\n  "device": ${JSON.stringify(d.device)},\n  "updated": ${d.updated},\n  "plan": ${map(d.plan)},\n  "audio": ${map(d.audio)},\n  "cards": ${map(d.cards)}\n}`;
+  return `{\n  "v": 1,\n  "device": ${JSON.stringify(d.device)},\n  "updated": ${d.updated},\n  "plan": ${map(d.plan)},\n  "audio": ${map(d.audio)},\n  "cards": ${map(d.cards)},\n  "books": ${map(d.books || {})}\n}`;
 }

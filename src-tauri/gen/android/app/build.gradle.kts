@@ -94,3 +94,37 @@ dependencies {
 }
 
 apply(from = "tauri.build.gradle.kts")
+// ---------------------------------------------------------------------------------------------
+// Every APK that is built is also copied to Google Drive → My Drive/ReaderApp (like the audio in
+// "UPSC Audio"), so it can be installed on the phone from Drive. The Drive for desktop folder is found on
+// this machine (~/Library/CloudStorage/GoogleDrive-*/My Drive); no machine path is kept in git.
+//   READER_DRIVE_FOLDER=<name>   another folder in My Drive        READER_APK_TO_DRIVE=0   do not copy
+// Debug APKs overwrite one Reader-debug.apk; signed release APKs are kept per version. Unsigned APKs
+// (no keystore.properties) cannot be installed and are not copied. A missing Drive never fails the build.
+// ---------------------------------------------------------------------------------------------
+tasks.matching { it.name.matches(Regex("assemble\\w*(Debug|Release)")) }.configureEach {
+    val buildType = if (name.endsWith("Debug")) "debug" else "release"
+    val outDir = layout.buildDirectory.dir("outputs/apk")
+    val version = tauriProperties.getProperty("tauri.android.versionName", "0")
+    doLast {
+        if (System.getenv("READER_APK_TO_DRIVE") == "0") return@doLast
+        val cloud = File(System.getProperty("user.home"), "Library/CloudStorage")
+        val myDrive = cloud.listFiles()?.filter { it.name.startsWith("GoogleDrive-") }
+            ?.map { File(it, "My Drive") }?.firstOrNull { it.isDirectory }
+        if (myDrive == null) {
+            println("APK → Drive: Google Drive for desktop not found, not copied.")
+            return@doLast
+        }
+        val apk = outDir.get().asFile.walkTopDown()
+            .filter { it.isFile && it.extension == "apk" && it.parentFile.name == buildType && !it.name.contains("unsigned") }
+            .maxByOrNull { it.lastModified() }
+        if (apk == null) {
+            println("APK → Drive: no installable $buildType APK (unsigned release? add keystore.properties).")
+            return@doLast
+        }
+        val dest = File(myDrive, System.getenv("READER_DRIVE_FOLDER") ?: "ReaderApp").apply { mkdirs() }
+        val name = if (buildType == "debug") "Reader-debug.apk" else "Reader-$version.apk"
+        apk.copyTo(File(dest, name), overwrite = true)
+        println("APK → Drive: ${apk.name} → My Drive/${dest.name}/$name (${apk.length() / 1_000_000} MB)")
+    }
+}

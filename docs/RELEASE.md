@@ -77,7 +77,22 @@ The script:
 
 Share `Reader.zip`, not the `.app`, because Drive stores an app bundle as a folder and breaks it.
 
-### 4.2 Single targets (no versioning)
+### 4.2 Every APK goes to Drive
+
+Any APK build (`release.sh`, `npm run tauri android build`, debug or release) also copies the APK to
+**Google Drive → My Drive → ReaderApp**, from `app/build.gradle.kts`. Install it on the phone from the Drive app.
+
+| Build | File in Drive |
+|---|---|
+| Debug | `Reader-debug.apk` (replaced by each debug build) |
+| Signed release | `Reader-<version>.apk` (one per version) |
+| Unsigned release (no `keystore.properties`) | not copied: it cannot be installed |
+
+- The Drive for desktop folder is found on the Mac (`~/Library/CloudStorage/GoogleDrive-*/My Drive`), so no path or
+  account is kept in git. Without Drive for desktop the build still succeeds and says the APK was not copied.
+- `READER_DRIVE_FOLDER=<name>` uses another folder in My Drive; `READER_APK_TO_DRIVE=0` turns the copy off.
+
+### 4.3 Single targets (no versioning)
 
 | Target | Command | Output |
 |---|---|---|

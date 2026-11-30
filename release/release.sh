@@ -20,7 +20,9 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
 # default destination (used when no folder argument is given)
-DEFAULT_DEST="/Users/balaji-9678/Library/CloudStorage/GoogleDrive-balaji19961910@gmail.com/My Drive/ReaderApp"
+# My Drive/ReaderApp in Google Drive for desktop, found on this machine (no account or path kept in git)
+DRIVE_ROOT="$(ls -d "$HOME"/Library/CloudStorage/GoogleDrive-*/"My Drive" 2>/dev/null | head -1)"
+DEFAULT_DEST="${DRIVE_ROOT:+$DRIVE_ROOT/ReaderApp}"
 
 # --- parse args (flags + optional destination folder, any order) ---
 #   --minor / --major          bump y / major by hand (drastic changes)
@@ -49,6 +51,7 @@ for a in "$@"; do
   esac
 done
 DEST="${DEST:-$DEFAULT_DEST}"
+[[ -n "$DEST" ]] || { echo "✗ Google Drive for desktop not found; pass the destination folder." >&2; exit 1; }
 
 APP="$ROOT/src-tauri/target/release/bundle/macos/Reader.app"
 APK_DIR="$ROOT/src-tauri/gen/android/app/build/outputs/apk/universal/release"

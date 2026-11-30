@@ -63,7 +63,8 @@ cd ../whatnext/practice && PRACTICE_REMOTE_TOKEN=<24+ random characters> python3
 | Android | `npm run tauri android dev` | Device or emulator. The first build compiles Rust per ABI (5–10 min). |
 | Android APK | `npm run tauri android build -- --apk --debug --target aarch64` | Debug build for your own phone. |
 
-Release builds and signing: [docs/RELEASE.md](docs/RELEASE.md).
+Every APK you build is also copied to Google Drive → My Drive → ReaderApp (`Reader-debug.apk`, or
+`Reader-<version>.apk` for a signed release). Release builds and signing: [docs/RELEASE.md](docs/RELEASE.md).
 
 ### Prerequisites
 

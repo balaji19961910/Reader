@@ -6,6 +6,8 @@
 //   * Other files of the app (Python, PDF fonts) are saved the first time they are used.
 //   * The page itself: network first, so an online launch gets the newest one; offline, the saved one.
 //   * Requests to other sites (GitHub, Google Drive) are never touched.
+//   * An HTML answer for a script, stylesheet or font (a host's fallback page while a deploy rolls out) is never
+//     saved, and one saved by an older version is not used. public/404.html keeps Cloudflare from sending it at all.
 const BUILD = "__BUILD__";
 const CORE = __CORE__;
 const CACHE = `reader-${BUILD}`;
@@ -19,7 +21,8 @@ self.addEventListener("install", (e) => {
         let hit = null;
         if (!/\/(index\.html)?$/.test(url)) for (const k of old) if ((hit = await (await caches.open(k)).match(url))) break;
         try {
-          await cache.put(url, hit || (await fetch(url, { cache: "no-cache" })));
+          const r = hit || (await fetch(url, { cache: "no-cache" }));
+          if (r.ok && !wrongPage(new URL(url, self.location.origin), r)) await cache.put(url, r);
         } catch {
           /* offline while installing: it is saved when it is next used */
         }
@@ -42,6 +45,9 @@ self.addEventListener("message", (e) => {
   if (e.data === "skip-waiting") self.skipWaiting();
 });
 
+/** An HTML answer for something that is not a page (a script, a stylesheet, a font): the host's fallback page. */
+const wrongPage = (url, r) => !/\.html?$|\/$/.test(url.pathname) && (r.headers.get("content-type") || "").includes("text/html");
+
 self.addEventListener("fetch", (e) => {
   const req = e.request;
   const url = new URL(req.url);
@@ -63,9 +69,10 @@ self.addEventListener("fetch", (e) => {
   e.respondWith(
     (async () => {
       const hit = await caches.match(req, { ignoreSearch: url.pathname.startsWith("/assets/") });
-      if (hit) return hit;
+      if (hit && !wrongPage(url, hit)) return hit;
       const r = await fetch(req);
-      if (r.ok && r.type === "basic") (await caches.open(CACHE)).put(req, r.clone());
+      // a file missing from this deploy can come back as the app's page (HTML): never save that under its name
+      if (r.ok && r.type === "basic" && !wrongPage(url, r)) (await caches.open(CACHE)).put(req, r.clone());
       return r;
     })(),
   );

@@ -3,7 +3,7 @@
 # Build Reader for Android + macOS, then distribute:
 #   - copies the (signed) APK, Reader.app, and a shareable Reader.zip into a
 #     destination folder (e.g. your local Google Drive folder)
-#   - overwrites Reader.app in /Applications
+#   - installs Reader.app into /Applications as the only copy (release/install-mac.sh)
 #
 # Usage:
 #   ./release/release.sh                          # build + copy to the default Drive folder
@@ -73,6 +73,8 @@ fi
 # --- 2) locate freshest APK ---
 APK="$(ls -t "$APK_DIR"/*.apk 2>/dev/null | head -1 || true)"
 [[ -n "$APK" ]] || { echo "✗ No APK in $APK_DIR" >&2; exit 1; }
+# install-mac.sh removes the build's copy after installing, so --no-build takes the installed app
+[[ -d "$APP" ]] || APP="/Applications/Reader.app"
 [[ -d "$APP" ]] || { echo "✗ No app at $APP" >&2; exit 1; }
 case "$APK" in
   *-unsigned.apk)
@@ -80,21 +82,18 @@ case "$APK" in
     echo "   Set up src-tauri/gen/android/keystore.properties (see README)." ;;
 esac
 
-# --- 3) quit a running Reader so /Applications can be overwritten ---
-osascript -e 'quit app "Reader"' >/dev/null 2>&1 || true
-sleep 1
+# --- 3) (install-mac.sh quits a running Reader before it replaces /Applications/Reader.app) ---
 
 # --- 4) distribute to DEST (overwrite) ---
 mkdir -p "$DEST"
 cp -f "$APK" "$DEST/"
 echo "✓ $(basename "$APK") → $DEST/"
-rm -rf "$DEST/Reader.app" && cp -R "$APP" "$DEST/"
-ditto -c -k --keepParent "$APP" "$DEST/Reader.zip"   # shareable zip (raw .app breaks on Drive)
-echo "✓ Reader.app + Reader.zip → $DEST/"
+# only the zip: Drive stores a raw .app as a plain folder, which breaks it and shows up as a second "Reader"
+ditto -c -k --keepParent "$APP" "$DEST/Reader.zip"
+echo "✓ Reader.zip → $DEST/"
 
-# --- 5) install locally (overwrite) ---
-rm -rf /Applications/Reader.app && cp -R "$APP" /Applications/
-echo "✓ Reader.app → /Applications/"
+# --- 5) install locally: /Applications/Reader.app becomes the only copy (the build's copy is removed) ---
+"$ROOT/release/install-mac.sh" --no-open
 
 # --- 6) auto-commit the version bump (a "version-only" commit, so it never
 #        triggers another bump — see release/version.mjs) ---

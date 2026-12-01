@@ -70,9 +70,10 @@ history in [`release/version.json`](../release/version.json).
 The script:
 
 1. Builds a signed Android APK for `aarch64` and `Reader.app`.
-2. Copies the `.apk`, `Reader.app` and a shareable `Reader.zip` into the release folder. The folder must be a
+2. Copies the `.apk` and a shareable `Reader.zip` into the release folder (never the raw `.app`: Drive breaks it). The folder must be a
    **local** Drive path under `~/Library/CloudStorage/…`, not a web link.
-3. Replaces `/Applications/Reader.app`.
+3. Runs `release/install-mac.sh`: `/Applications/Reader.app` is replaced and becomes the **only copy** on the Mac
+   (the build's own copy is removed and forgotten by Launch Services, so Spotlight and Launchpad show one Reader).
 4. Commits the version files.
 
 Share `Reader.zip`, not the `.app`, because Drive stores an app bundle as a folder and breaks it.
@@ -98,7 +99,7 @@ Any APK build (`release.sh`, `npm run tauri android build`, debug or release) al
 |---|---|---|
 | Android, debug | `npm run tauri android build -- --apk --debug --target aarch64` | `src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk` |
 | Android, release | `npm run tauri android build -- --apk --target aarch64` | `…/apk/universal/release/app-universal-release.apk` (+ `.aab` without `--apk`) |
-| macOS | `npm run tauri build` | `src-tauri/target/release/bundle/macos/Reader.app` |
+| macOS | `npm run tauri build && ./release/install-mac.sh` | `/Applications/Reader.app` — the only copy (the build's `src-tauri/target/release/bundle/macos/Reader.app` is moved there). Never open the build's copy: that makes a second Reader |
 | iOS / iPad | `npm run tauri ios build` (Xcode) | `src-tauri/gen/apple/build/…` |
 | Windows / Linux | `npm run tauri build` on that OS | NSIS / MSI · AppImage / deb / rpm |
 

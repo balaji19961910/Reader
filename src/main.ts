@@ -60,6 +60,8 @@ import {
 import { registerGoogleDrive } from "./gdrive";
 import { closeSections, initStudy, openSection, studyBack } from "./study";
 import { goTab, initNav, isReading, navBack, setReading } from "./nav";
+import { BUILD_ID, initWebApp, isWebApp } from "./webApp";
+void initWebApp();
 import {
   destroyCode,
   getCode,
@@ -3938,7 +3940,7 @@ function openHelp() {
       "Everything here is optional and toggleable — set it once and it's remembered.",
     ])}
 
-    <p class="help-foot">Reader ${APP_VERSION} · Private by design · no ads · no tracking · works offline.</p>
+    <p class="help-foot">Reader ${APP_VERSION}${isWebApp() ? ` · web ${BUILD_ID}` : ""} · Private by design · no ads · no tracking · works offline.</p>
   `;
 }
 

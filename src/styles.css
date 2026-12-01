@@ -2419,3 +2419,15 @@ body:has(#study-player:not([hidden])) #library { padding-bottom: 150px; }
   body:has(#study-player:not([hidden])) .st-body { padding-bottom: 104px; }
   body:has(#study-player:not([hidden])) #library { padding-bottom: 96px; }
 }
+
+/* ---- the web app's update bar (src/webApp.ts) ---- */
+#web-update {
+  position: fixed; z-index: 60; left: 50%; transform: translateX(-50%);
+  top: calc(var(--sp-3) + env(safe-area-inset-top, 0px));
+  display: flex; align-items: center; gap: var(--sp-3);
+  max-width: min(92vw, 520px); padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-4);
+  background: var(--chrome-bg); color: var(--chrome-fg); border: 1px solid var(--accent);
+  border-radius: var(--r-pill); box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18); font-size: var(--fs-md);
+}
+#web-update button { border: 0; border-radius: var(--r-pill); min-height: 36px; padding: 0 var(--sp-4); background: var(--accent); color: #fff; font: inherit; font-weight: var(--fw-semi); cursor: pointer; }
+#web-update .web-update-later { background: none; color: inherit; padding: 0 var(--sp-2); opacity: var(--o-muted); }

@@ -5,6 +5,14 @@
     <link rel="stylesheet" href="/src/styles.css" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <title>Reader</title>
+    <!-- the web app (iPad, any browser): Home Screen icon and full-screen launch; the Mac and Android apps ignore these -->
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Reader" />
+    <meta name="theme-color" content="#f6f0e3" />
     <script type="module" src="/src/main.ts" defer></script>
   </head>
 

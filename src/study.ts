@@ -26,6 +26,8 @@ import { SCHEMES, applyNoteLook, decorateCode, noteLook, outlineOf, setNoteLook 
 import { CODE_FONTS, NOTE_FONTS } from "./fonts";
 import { applyState, collectState, getDeviceId } from "./sync";
 import { mergeTests, type TestsFile } from "./testSync";
+import { APP_VERSION } from "./version";
+import { BUILD_ID, isWebApp } from "./webApp";
 import { linkTarget, preparePage, type PageAssets, type PageMsg } from "./pageView";
 import { buildIdIndex, findIds, parseIdQuery, type IdEntry, type IdIndex } from "./idIndex";
 import { buildInventory, inventoryFingerprint, parseInventory, renderInventory, setInventories, type Inventory } from "./devices";
@@ -3184,6 +3186,7 @@ function groupHtml(id: Group): string {
     <input class="st-input" id="runner-token" type="password" placeholder="${remoteConf() ? "token saved — paste a new one to replace" : "runner token"}" autocomplete="off" aria-label="Mac runner token">
     <div class="st-actions"><button class="open-btn ghost" data-act="runner-test">Save and test</button>${remoteConf() ? `<button class="open-btn ghost" data-act="runner-forget">Forget runner</button>` : ""}</div>`;
   return `
+    <p class="st-note">Reader ${APP_VERSION}${isWebApp() ? ` · web app, build ${esc(BUILD_ID)}` : ""}</p>
     <p class="st-note">${lib ? `${lib.version === 2 ? "Synced" : "Library built"} ${new Date(lib.built * 1000).toLocaleString()} · ${lib.chapters.length} chapters · ${lib.notes.length} notes` : "No library loaded."}</p>
     <div class="st-actions">
       <button class="open-btn" data-act="open-help">Open the guide</button>

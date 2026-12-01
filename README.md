@@ -3,7 +3,7 @@
 One app for reading and studying. It reads books (EPUB, MOBI, PDF, CBZ, text and code). It also opens the
 **Study** library: the notes of the `whatnext` Obsidian vault, their audiobooks, interactive pages,
 Mermaid diagrams, Dataview tables, flashcards, the study plan, and the coding problems of the practice app, which
-you can run: Python and JavaScript on the device, Java and Rust on the Mac. It works on Android (with Android Auto), macOS and the web.
+you can run: Python and JavaScript on the device, Java and Rust on the Mac. It works on Android (with Android Auto), macOS and the web — the web app at **https://reader-g09.pages.dev** is how it runs on the iPad.
 
 - **Text lives in git:** notes, pages and config come from the vault's GitHub repository.
 - **Big files live in Google Drive:** audio and PDFs are found by name through an index file in git.
@@ -68,6 +68,29 @@ Rust, start the practice app on the Mac with a token and enter its address in �
 cd ../whatnext/practice && PRACTICE_REMOTE_TOKEN=<24+ random characters> python3 server.py
 ```
 
+**Test (Review → Test):** about 8,000 questions read from the notes (true/false, MCQ, recall, one word, match,
+answer writing), scored per device and added up across devices through Drive. **ID search:** type `pol4-02` (or
+`POL4 2`, `pol4`, `pol-07`, `C05`) and press Enter to open that subtopic. **Interactive pages** (the vault's HTML
+maps and stories) open offline with their libraries bundled in `public/page-assets/` and keep their own saved state.
+
+## Web app (iPad and any browser)
+
+**https://reader-g09.pages.dev** — Cloudflare Pages project `reader`, connected to this repository. Every push to
+`master` builds (`npm run build` → `dist`, `NODE_VERSION=22`) and deploys in a minute or two.
+
+- **Install on the iPad:** open the address in Safari → Share → **Add to Home Screen**, open it from that icon, then
+  **Connect Google Drive** once. The git settings arrive from your other devices through Drive.
+- **Updates:** the app keeps an offline copy of itself (`public/sw.js`). When a new build is out it shows
+  "A new version of Reader is ready · Reload". Settings → Help and about shows the build (`<commit>-<time>`).
+- **Sync** is the same as on the phone (git notes and progress, Drive audio, shared settings, Test scores and drafts).
+  Wi-Fi device copying needs the Mac or Android app.
+- **Limits:** iPad Safari may stop audio when the screen locks, and may clear downloads when space runs very low.
+- **Google sign-in** uses the web client; its authorised JavaScript origins in Google Cloud list the site. A new
+  address (a custom domain) must be added there too.
+- **No secrets in the bundle:** Cloudflare builds without `.env.local`, so client secrets never reach the site.
+- **A page that loads a new internet library:** run `node scripts/fetch-page-assets.mjs` and commit
+  `public/page-assets/`, so it works offline.
+
 ---
 
 ## Running
@@ -75,6 +98,7 @@ cd ../whatnext/practice && PRACTICE_REMOTE_TOKEN=<24+ random characters> python3
 | Target | Command | Notes |
 |---|---|---|
 | Web | `npm run dev` | Fastest loop. No native file dialogs, no native player. |
+| Web, as deployed | `npm run build && npx vite preview --port 4173` | The built web app with its offline copy and update bar (the dev server has neither). |
 | macOS | `npm run tauri dev` | Native window. |
 | Android | `npm run tauri android dev` | Device or emulator. The first build compiles Rust per ABI (5–10 min). |
 | Android APK | `npm run tauri android build -- --apk --debug --target aarch64` | Debug build for your own phone. |

@@ -47,6 +47,8 @@ import { counts as planCounts, dayStart, parseHolidays, parsePlan, today as plan
 import { LOCAL_LANGS, remoteInfo, runLocal, runRemote, warmPython, type Drivers, type Remote, type RunResult } from "./runner";
 import { destroyEditor, editorCode, hasEditor, mountEditor, setEditorCode } from "./practiceEditor";
 import { undoable } from "./undo";
+import { parseQuestions, type Question } from "./questions";
+import { initTests, onTestClick, onTestInput, onTestKey, onTestSubmit, renderTestHome, testNote } from "./testView";
 import { DIFF_CLASS, LANG_EXT, LANG_NAME, problemsByNote, problemsFrom, show as showValue, signatureText, type Problem } from "./practice";
 import { cleanDevice, deviceName, fingerprint, localTicks, mergeTicks, parseProgress, renderProgress, setDeviceName, setTick, type ProgressData } from "./progress";
 import {
@@ -590,10 +592,22 @@ function indexLibrary(l: Library) {
   const tp = vaultCfg?.practice?.topics;
   problemsNote = tp ? problemsByNote(problems, l.notes.map((n) => n.path), tp.folderPattern, tp.notes) : new Map();
   cards = l.notes.flatMap((n) => parseCards(n.path, n.text));
+  questionsCache = null;
   cardsByNote.clear();
   for (const c of cards) (cardsByNote.get(c.note) || cardsByNote.set(c.note, []).get(c.note)!).push(c);
 }
 let cards: Card[] = [];
+// questions for Review → Test (questions.ts), read from the notes the first time the Test view opens
+let questionsCache: (Question & { area: string })[] | null = null;
+function allQuestions() {
+  if (!questionsCache && lib) questionsCache = lib.notes.flatMap((n) => parseQuestions(n.path, n.text).map((q) => ({ ...q, area: n.area })));
+  return questionsCache || [];
+}
+/** The questions in the area filter and the search box. */
+function testPool(): Question[] {
+  const q = $<HTMLInputElement>("#study-q").value.trim().toLowerCase();
+  return allQuestions().filter((x) => (!area || x.area === area) && (!q || `${x.q} ${x.answer} ${x.note} ${x.sid || ""}`.toLowerCase().includes(q)));
+}
 const cardsByNote = new Map<string, Card[]>();
 
 // ---- practice problems (practice.ts) ---------------------------------------------------
@@ -1509,7 +1523,7 @@ function findSubtopic(root: HTMLElement, sid: string): HTMLElement | null {
 // ---------------------------------------------------------------------------
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T;
-type View = "today" | "plan" | "chapters" | "notes" | "review" | "downloads" | "practice";
+type View = "today" | "plan" | "chapters" | "notes" | "review" | "test" | "downloads" | "practice";
 let tab: View = "today";
 // The app's sections (src/nav.ts). Each shows one or more views of the Study library, chosen with chips under the
 // search box; the area chips (All, UPSC, FAANG) filter every view except Today.
@@ -1519,7 +1533,7 @@ const SECTION_VIEWS: Record<Section, { title: string; search: string; views: [Vi
   today: { title: "Today", search: "Search notes, chapters, IDs (pol2-06)…", views: [["today", "Today"]] },
   notes: { title: "Notes", search: "Search notes…", views: [["notes", "Notes"]] },
   listen: { title: "Listen", search: "Search chapters and parts…", views: [["chapters", "Chapters"], ["downloads", "On this device"]] },
-  review: { title: "Review", search: "Search cards and problems…", views: [["review", "Cards"], ["practice", "Practice"], ["plan", "Plan"]] },
+  review: { title: "Review", search: "Search cards, questions and problems…", views: [["review", "Cards"], ["test", "Test"], ["practice", "Practice"], ["plan", "Plan"]] },
 };
 const viewOf = (s: Section): View => {
   const v = localStorage.getItem(`study:view:${s}`) as View | null;
@@ -1587,8 +1601,8 @@ function toast(msg: string) {
 }
 
 // ---- screens ---------------------------------------------------------------
-type Screen = "home" | "settings" | "chapter" | "note" | "page" | "review" | "problems" | "problem";
-const SCREENS: Screen[] = ["home", "settings", "chapter", "note", "page", "review", "problems", "problem"];
+type Screen = "home" | "settings" | "chapter" | "note" | "page" | "review" | "quiz" | "problems" | "problem";
+const SCREENS: Screen[] = ["home", "settings", "chapter", "note", "page", "review", "quiz", "problems", "problem"];
 const stack: Screen[] = [];
 
 function show(screen: Screen) {
@@ -1785,9 +1799,9 @@ function renderHome() {
   $("#study-areas").innerHTML = as.length > 1
     ? [`<button class="chip ${area ? "" : "on"}" data-area="">All</button>`, ...as.map((a) => `<button class="chip ${area === a.id ? "on" : ""}" data-area="${esc(a.id)}">${esc(a.title)}</button>`)].join("")
     : "";
-  if (q) return renderSearch(body, q);
+  if (q && tab !== "test") return renderSearch(body, q); // Test: the search narrows the questions
   const hub = as.find((a) => a.id === area)?.home;
-  const hubRow = hub && tab !== "downloads" && tab !== "today"
+  const hubRow = hub && tab !== "downloads" && tab !== "today" && tab !== "test"
     ? `<button class="st-row st-hub" data-note="${esc(hub)}"><span class="st-row-main"><span class="st-row-title">🏠 ${esc(lib.notes.find((n) => n.path === hub)?.title || hub)}</span><span class="st-row-sub">${esc(area)} home note</span></span></button>`
     : "";
   if (tab === "today") renderToday(body);
@@ -1795,6 +1809,7 @@ function renderHome() {
   else if (tab === "chapters") renderChapters(body);
   else if (tab === "notes") renderNotesTree(body);
   else if (tab === "review") renderDecks(body);
+  else if (tab === "test") renderTestHome(body);
   else if (tab === "plan") renderPlan(body);
   else renderDownloads(body);
   if (hubRow) body.insertAdjacentHTML("afterbegin", hubRow);
@@ -2588,6 +2603,9 @@ function openNote(ref: string, opts: { heading?: string; sid?: string; find?: st
   const nc = cardsByNote.get(n.path)?.length || 0;
   $("#study-note-cards").hidden = !nc;
   $("#study-note-cards").textContent = `${nc} cards`;
+  const nq = allQuestions().filter((q) => q.note === n.path).length;
+  $("#study-note-test").hidden = !nq;
+  $("#study-note-test").textContent = `Test · ${nq}`;
   const np = problemsNote.get(n.path)?.length || 0;
   $("#study-note-practice").hidden = !np;
   $("#study-note-practice").textContent = `💻 ${np} problem${np === 1 ? "" : "s"}`;
@@ -3074,6 +3092,7 @@ async function connect() {
 }
 
 async function onClick(e: MouseEvent) {
+  if (onTestClick(e.target as HTMLElement)) return;
   const el = (e.target as HTMLElement).closest<HTMLElement>(
     "[data-group],[data-section],[data-view],[data-practice-folder],[data-act],[data-notefont],[data-codefont],[data-scheme],[data-notesize],[data-outline],[data-problem],[data-runlang],[data-runlimit],[data-tick],[data-plan-block],[data-area],[data-review],[data-grade],.mmd,[data-chapter],[data-note],[data-page],[data-folder],[data-play],[data-get],[data-rm],[data-seek],[data-sidnote],[data-pick],[data-upnext],[data-setvoice],a.wl",
   );
@@ -3177,6 +3196,7 @@ async function onClick(e: MouseEvent) {
     return openSheet();
   }
   if (d.act === "note-cards" && noteOpen) return startReview(cardsByNote.get(noteOpen.path) || [], noteOpen.title);
+  if (d.act === "note-test" && noteOpen) return testNote(allQuestions().filter((q) => q.note === noteOpen!.path), noteOpen.title);
   if (d.act === "connect") return void connect();
   if (d.notefont) return setNoteLook({ font: d.notefont }), openSheet();
   if (d.codefont) return setNoteLook({ code: d.codefont }), openSheet();
@@ -3362,6 +3382,10 @@ function as_folder(a: string): string {
 
 // Keys for the review screen (keyboard, TV remote): space/enter shows the answer, 1–4 grade.
 function onKey(e: KeyboardEvent) {
+  if (stack[stack.length - 1] === "quiz") {
+    if (onTestKey(e)) e.preventDefault();
+    return;
+  }
   if (stack[stack.length - 1] !== "review" || e.target instanceof HTMLInputElement) return;
   if (!revealed && (e.key === " " || e.key === "Enter")) {
     e.preventDefault();
@@ -3394,7 +3418,7 @@ function onShortcut(e: KeyboardEvent) {
       q.focus();
       q.select();
     }
-  } else if (e.key === " " && !mod && !typing(e.target) && !isReading() && now && stack[stack.length - 1] !== "review") {
+  } else if (e.key === " " && !mod && !typing(e.target) && !isReading() && now && !["review", "quiz"].includes(stack[stack.length - 1])) {
     e.preventDefault();
     cmd("toggle");
   }
@@ -3402,6 +3426,14 @@ function onShortcut(e: KeyboardEvent) {
 
 export function initStudy() {
   applyNoteLook();
+  initTests({
+    all: testPool,
+    esc,
+    show: () => show("quiz"),
+    close: () => studyBack(),
+    openNote: (path, heading, sid) => openNote(path, { heading: heading || undefined, sid }),
+    toast,
+  });
   window.addEventListener("keydown", onKey);
   window.addEventListener("keydown", onShortcut);
   const root = $("#study-root");
@@ -3445,7 +3477,11 @@ export function initStudy() {
     openSheet();
     void runRules();
   });
+  root.addEventListener("submit", (e) => {
+    if (onTestSubmit(e.target as HTMLFormElement)) e.preventDefault();
+  });
   root.addEventListener("input", (e) => {
+    onTestInput(e.target as HTMLElement);
     const inp = e.target as HTMLInputElement;
     const k = inp.dataset.set;
     if (k && inp.type === "range") {
@@ -3466,7 +3502,7 @@ export function initStudy() {
     clearTimeout(qt);
     qt = window.setTimeout(renderHome, 200);
   });
-  for (const id of ["#study-back", "#study-chapter-back", "#study-note-back", "#study-page-back", "#study-review-back", "#study-problems-back", "#study-problem-back"])
+  for (const id of ["#study-back", "#study-chapter-back", "#study-note-back", "#study-page-back", "#study-review-back", "#study-quiz-back", "#study-problems-back", "#study-problem-back"])
     $(id).addEventListener("click", () => studyBack());
   $("#study-gear").addEventListener("click", () => goTab("settings"));
   $("#study-sync").addEventListener("click", () => openSettings("sync"));

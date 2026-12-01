@@ -257,6 +257,11 @@ reading positions, bookmarks, highlights, review schedules and settings stay on 
 - **Undo, not "Are you sure?":** removing a book, a folder or downloaded audio shows *Undo* for 6 seconds.
 - **Keyboard (Mac):** ⌘1–5 sections, ⌘, Settings, ⌘F search (find in book while reading), Space play or pause.
 - **Recent notes:** the notes you opened last, at the top of Notes and on Today.
+- **Test (Review → Test):** about 8,000 questions read from the notes: true/false self-tests and fact traps, MCQs,
+  Prelims and Mains PYQs, Mains questions with frames and model answers, why-questions, inference sets, one-word and
+  match-the-following from "Words you will see". Choose kinds, PYQs only, 10/20/50 and not seen or missed; or one
+  random question; or one subject; or *Test* on a note. Score at the end, *Retry missed*, and a link from every
+  question to its place in the note. Keys: t/f, a–e, 1–3, Enter.
 - **Library = books only.** Study, Sync and Help left its header (tabs and Settings now). No breadcrumb at the top.
 - **Settings:** Sync (GitHub, progress, Drive, book sync, Wi-Fi devices) · Reading (opens the in-book panel) · Notes ·
   Listening · Storage · Code · Help and about — replacing the long Study ⚙ sheet.

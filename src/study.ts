@@ -803,8 +803,6 @@ const booksFolder = () => vaultCfg?.sources?.drive?.find((s) => s.id === "books"
 const SETUP_MOVE = "setup:moveBooks"; // "1" = the old book folder still has the library: offer the move
 /** Point the book library's Drive sync at the books source of the vault (once Drive is connected). */
 async function applySources() {
-  // Drive folders of books you add yourself ("library": true): listed in the Library, downloaded when opened
-  setShelfFolders((vaultCfg?.sources?.drive || []).filter((s) => s.library).map((s) => ({ id: s.id, folder: s.folder, types: s.types })));
   const folder = booksFolder();
   if (!folder || !driveConnected()) return;
   const s = loadSyncSettings();
@@ -1028,6 +1026,8 @@ function libraryFromVault(v: VaultData): Library {
   const cfgText = v.files[configPathIn(v.files)]?.text;
   const vc = JSON.parse(cfgText || "{}") as VaultConfig;
   vaultCfg = vc;
+  // Drive folders of books you add yourself ("library": true): listed in the Library, downloaded when opened
+  setShelfFolders((vc?.sources?.drive || []).filter((s) => s.library).map((s) => ({ id: s.id, folder: s.folder, types: s.types })));
   mergeProgressFiles(v, vc);
   problems = vc.practice?.folder ? problemsFrom(v.files, vc.practice.folder) : [];
   drivers = {};

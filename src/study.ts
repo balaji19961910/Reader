@@ -24,7 +24,8 @@ import { allSchedules, grade, isNew, mergeSchedules, next as nextSched, parseCar
 import { loadSyncSettings, saveSyncSettings } from "./cloud";
 import { SCHEMES, applyNoteLook, decorateCode, noteLook, outlineOf, setNoteLook } from "./noteLook";
 import { CODE_FONTS, NOTE_FONTS } from "./fonts";
-import { applyState, collectState } from "./sync";
+import { applyState, collectState, getDeviceId } from "./sync";
+import { mergeTests, type TestsFile } from "./testSync";
 import { buildInventory, inventoryFingerprint, parseInventory, renderInventory, setInventories, type Inventory } from "./devices";
 import { getBook as dbGetBook, listBooks } from "./db";
 import { localItems, readAll as readFolderBook } from "./localSources";
@@ -48,7 +49,7 @@ import { LOCAL_LANGS, remoteInfo, runLocal, runRemote, warmPython, type Drivers,
 import { destroyEditor, editorCode, hasEditor, mountEditor, setEditorCode } from "./practiceEditor";
 import { undoable } from "./undo";
 import { parseQuestions, type Question } from "./questions";
-import { initTests, onTestClick, onTestInput, onTestKey, onTestSubmit, renderTestHome, testNote } from "./testView";
+import { applySync as applyTestSync, initTests, localDrafts, onTestClick, ownResults, onTestInput, onTestKey, onTestSubmit, renderTestHome, testNote } from "./testView";
 import { DIFF_CLASS, LANG_EXT, LANG_NAME, problemsByNote, problemsFrom, show as showValue, signatureText, type Problem } from "./practice";
 import { cleanDevice, deviceName, fingerprint, localTicks, mergeTicks, parseProgress, renderProgress, setDeviceName, setTick, type ProgressData } from "./progress";
 import {
@@ -910,6 +911,26 @@ async function syncShared(): Promise<string | null> {
     return null; // offline or Drive not reachable: try again later
   } finally {
     sharedBusy = false;
+  }
+}
+
+// ---- Test scores and drafts shared by this user's devices (src/testSync.ts) ------------------------------------
+// reader-tests.json in the same hidden app folder. Each device writes only its own scores, so answers from the
+// phone and the Mac add up; drafts: the newest edit wins.
+const TESTS_FILE = "reader-tests.json";
+let testsBusy = false;
+async function syncTests(): Promise<void> {
+  if (testsBusy || !driveConnected() || !hasAppDataAccess()) return;
+  testsBusy = true;
+  try {
+    const remote = JSON.parse((await appDataRead(TESTS_FILE)) || "null") as TestsFile | null;
+    const r = mergeTests(remote, getDeviceId(), cleanDevice(deviceName()), ownResults(), localDrafts(), Date.now());
+    applyTestSync(r.others, r.drafts, r.changed);
+    if (r.push) await appDataWrite(TESTS_FILE, JSON.stringify(r.file));
+  } catch {
+    /* offline or Drive not reachable: try again later */
+  } finally {
+    testsBusy = false;
   }
 }
 
@@ -2383,9 +2404,12 @@ async function wifiFallback(): Promise<string | null> {
 let wifiTimer = 0;
 function scheduleWifiSync() {
   if (wifiTimer) return;
-  setTimeout(() => (void syncShared(), void wifiSync()), 4000);
-  wifiTimer = window.setInterval(() => (void syncShared(), void wifiSync()), 10 * 60_000);
-  document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && (void syncShared(), void wifiSync()));
+  setTimeout(() => (void syncShared(), void syncTests(), void wifiSync()), 4000);
+  wifiTimer = window.setInterval(() => (void syncShared(), void syncTests(), void wifiSync()), 10 * 60_000);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") void syncShared(), void syncTests(), void wifiSync();
+    else void syncTests(); // leaving the app: send the answers just given
+  });
 }
 window.addEventListener("lan-paired", (e) => {
   toast(`Paired with ${(e as CustomEvent).detail?.device}.`);
@@ -3082,6 +3106,7 @@ async function connect() {
   try {
     await driveConnect();
     void syncShared();
+    void syncTests();
     statusLine = await refreshLibrary(true);
     await applySources();
   } catch (e: any) {
@@ -3183,6 +3208,7 @@ async function onClick(e: MouseEvent) {
     if (!/^https?:\/\/[^\s/]+(:\d+)?\/?$/.test(url) || !token) return toast("Enter the runner address (http://<Mac>:8778) and its token.");
     localStorage.setItem("practice:remote", JSON.stringify({ url, token }));
     void syncShared();
+    void syncTests();
     const info = await remoteInfo({ url, token });
     toast(info.ok ? `Mac runner OK: ${(info.langs || []).join(", ")}` : info.message || "Not reachable");
     return openSheet();
@@ -3430,7 +3456,7 @@ export function initStudy() {
     all: testPool,
     esc,
     show: () => show("quiz"),
-    close: () => studyBack(),
+    close: () => (studyBack(), void syncTests()),
     openNote: (path, heading, sid) => openNote(path, { heading: heading || undefined, sid }),
     toast,
   });

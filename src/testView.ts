@@ -6,10 +6,12 @@
 //   Test screen (#study-quiz): one question at a time. True/false, MCQ and one word are marked by the app;
 //   recall and answer writing show the answer and you mark yourself. Match is four pairs. A summary at the end
 //   lists what you missed, with Retry missed.
-// Scores stay on this device (localStorage "study:qres"); a written draft is kept per question.
+// Scores and drafts reach the other devices through Drive (src/testSync.ts; study.ts runs the sync). This device's
+// own answers are "study:qres"; the other devices' are "study:qres:others"; what you see is both added together.
 // study.ts owns the screens and passes what this module needs (Ctx).
 // ---------------------------------------------------------------------------
 
+import { combine, type Draft } from "./testSync";
 import { checkWord, FROM_LABEL, KIND_LABEL, pickTest, record, shuffle, writeMinutes, type Focus, type QKind, type QResult, type Question } from "./questions";
 
 export interface Ctx {
@@ -41,7 +43,57 @@ function save(k: string, v: unknown) {
     /* full or private mode */
   }
 }
-export const results: Record<string, QResult> = load(RES_KEY, {});
+const OTHERS_KEY = "study:qres:others";
+const DRAFT_AT = "study:qdraft-at"; // question id → when its draft last changed
+const DRAFT = (id: string) => `study:qdraft:${id}`;
+/** This device's own answers (the only scores it shares as its own). */
+const own: Record<string, QResult> = load(RES_KEY, {});
+let others: Record<string, Record<string, QResult>> = load(OTHERS_KEY, {});
+/** Every device's answers added together: what the Test screens show and pick from. */
+export const results: Record<string, QResult> = combine(own, ...Object.values(others));
+function refreshResults() {
+  for (const k of Object.keys(results)) delete results[k];
+  Object.assign(results, combine(own, ...Object.values(others)));
+}
+
+// ---- what the Drive sync needs (study.ts → syncTests) ------------------------------------------------------------
+export const ownResults = () => own;
+export function localDrafts(): Record<string, Draft> {
+  const at = load<Record<string, number>>(DRAFT_AT, {});
+  const out: Record<string, Draft> = {};
+  for (const [id, t] of Object.entries(at)) out[id] = { t: localStorage.getItem(DRAFT(id)) || "", at: t };
+  // drafts written before sync existed have no time: older than any edit made since
+  for (let k = 0; k < localStorage.length; k++) {
+    const key = localStorage.key(k) || "";
+    const id = key.startsWith(DRAFT("")) ? key.slice(DRAFT("").length) : "";
+    if (id && !out[id]) out[id] = { t: localStorage.getItem(key) || "", at: 1 };
+  }
+  return out;
+}
+/** Take the other devices' scores and the drafts that are newer on Drive. */
+export function applySync(o: Record<string, Record<string, QResult>>, drafts: Record<string, Draft>, changed: string[]) {
+  others = o;
+  save(OTHERS_KEY, others);
+  refreshResults();
+  const at = load<Record<string, number>>(DRAFT_AT, {});
+  for (const id of changed) {
+    const d = drafts[id];
+    if (!d) continue;
+    try {
+      if (d.t) localStorage.setItem(DRAFT(id), d.t);
+      else localStorage.removeItem(DRAFT(id));
+    } catch {
+      /* full */
+    }
+    at[id] = d.at;
+    // an open answer box shows the new text unless you are typing in it
+    const box = document.querySelector<HTMLTextAreaElement>(`textarea[data-qdraft="${DRAFT(id)}"]`);
+    if (box && document.activeElement !== box) box.value = d.t;
+  }
+  save(DRAFT_AT, at);
+  const h = document.querySelector<HTMLElement>("[data-testhome]");
+  if (h) renderTestHome(h);
+}
 interface Opts {
   kinds: QKind[];
   count: number;
@@ -97,8 +149,9 @@ function mark(right: boolean, text = "") {
   const q = qs[i];
   if (!q || given[i]) return;
   given[i] = { right, given: text };
-  record(results, q.id, right);
-  save(RES_KEY, results);
+  record(own, q.id, right);
+  save(RES_KEY, own);
+  refreshResults();
   stage = "shown";
   stopTimer();
   render();
@@ -164,7 +217,7 @@ function render() {
     // recall and answer writing: you mark yourself
     const writing = q.kind === "written";
     const min = writeMinutes(q.marks);
-    const draftKey = `study:qdraft:${q.id}`;
+    const draftKey = DRAFT(q.id);
     h += `<p class="qz-q">${e(q.q)}</p>`;
     if (writing)
       h += `<div class="qz-write"><div class="qz-timer"><span id="qz-clock">${timerStart ? clock() : `${min} min`}</span>
@@ -225,12 +278,13 @@ export function onTestClick(t: HTMLElement): boolean {
   } else if (d.qgive !== undefined) mark(false, "");
   else if (d.qfix !== undefined && q) {
     // the typed word was right after all
-    const r = results[q.id];
+    const r = own[q.id];
     if (r) {
       r.wrong = Math.max(0, r.wrong - 1);
       r.right++;
       r.last = true;
-      save(RES_KEY, results);
+      save(RES_KEY, own);
+      refreshResults();
     }
     given[i] = { right: true, given: given[i]?.given || "" };
     render();
@@ -290,6 +344,9 @@ export function onTestInput(t: HTMLElement) {
     try {
       if (t.value) localStorage.setItem(t.dataset.qdraft, t.value);
       else localStorage.removeItem(t.dataset.qdraft);
+      const at = load<Record<string, number>>(DRAFT_AT, {});
+      at[t.dataset.qdraft.slice(DRAFT("").length)] = Date.now();
+      save(DRAFT_AT, at);
     } catch {
       /* full */
     }

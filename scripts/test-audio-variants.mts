@@ -1,7 +1,7 @@
 // Tests for src/audioVariants.ts on the vault's real media index.
 // Run: node scripts/test-audio-variants.mts [path to .reader/media.json]
 import { readFileSync } from "node:fs";
-import { alternatives, choose, mapPosition, matchPart, typeOf, variantOf, kindsOf } from "../src/audioVariants.ts";
+import { alternatives, choose, mapPosition, matchPart, neighbour, setOf, typeOf, variantOf, kindsOf } from "../src/audioVariants.ts";
 
 setTimeout(() => (console.error("TIMEOUT"), process.exit(2)), 20_000).unref();
 const path = process.argv[2] || `${process.env.HOME}/vscode-workspace/whatnext/.reader/media.json`;
@@ -58,6 +58,31 @@ if (pol2) {
   const r = mapPosition(a, m.t, b);
   ok(r.how === "part" && r.t === b.marks.find((x: any) => x.id === m.id).t, "part start → part start");
   console.log(`pol2 example: Puck v1 at ${m.t}s (${m.id}) → Ava v2 at ${r.t}s`);
+}
+// ---- per-subtopic files (one file per subtopic, a set per kind+voice+version) ----
+{
+  const full = (voice: string) => ({ id: `full-${voice}`, voice, version: null, kind: "spoken", duration: 300,
+    marks: [{ t: 0, title: "Intro" }, { t: 60, title: "1 — A", id: "pol9-01" }, { t: 140, title: "2 — B", id: "pol9-02" }, { t: 220, title: "3 — C", id: "pol9-03" }] });
+  const part = (voice: string, n: number, dur: number) => ({ id: `p-${voice}-${n}`, voice, version: null, kind: "spoken", duration: dur, sid: `pol9-0${n}`,
+    marks: [{ t: 0, title: `${n} — X`, id: `pol9-0${n}` }] });
+  // per-subtopic sets in another version ("parts" in brackets keeps them apart from the full track's set)
+  const P = (voice: string, n: number, d: number) => ({ ...part(voice, n, d), kind: "spoken (parts)" });
+  const tracks: any[] = [full("Ava"), full("Puck"), P("Ava", 2, 90), P("Ava", 1, 80), P("Ava", 3, 70), P("Puck", 1, 60), P("Puck", 3, 50), P("Puck", 2, 40)];
+  const avaSet = setOf(tracks, tracks[2]);
+  ok(avaSet.map((t) => t.sid).join() === "pol9-01,pol9-02,pol9-03", "set in subtopic order");
+  ok(neighbour(tracks, avaSet[0], 1)?.sid === "pol9-02" && neighbour(tracks, avaSet[2], 1) === null && neighbour(tracks, avaSet[0], -1) === null, "next / previous file");
+  ok(choose(tracks, "Ava", { kind: "spoken", voice: "Ava", variant: "parts" })?.id === "p-Ava-1", "a per-subtopic set starts at its first subtopic");
+  const a2 = tracks.find((t) => t.id === "p-Ava-2");
+  const alt = alternatives(tracks, a2, "pol9-02");
+  ok(alt.voices.find((v) => v.voice === "Puck")!.track.id === "p-Puck-2", "voice switch lands in the file of the same subtopic");
+  ok(alt.versions.length === 2 && alt.versions.find((v) => v.variant === "")!.track.id === "full-Ava", "versions: one chip per version, not per file");
+  const r = mapPosition(a2, 45, alt.voices.find((v) => v.voice === "Puck")!.track);
+  ok(r.how === "part" && r.t >= 0 && r.t <= 40, `half-way through a subtopic file → same share of the other voice's file (${r.t})`);
+  const fromFull = alternatives(tracks, tracks[0], "pol9-03").versions.find((v) => v.variant === "parts")!.track;
+  ok(fromFull.id === "p-Ava-3", "full track at subtopic 3 → the parts version's file for subtopic 3");
+  const m = mapPosition(tracks[0], 260, fromFull);
+  ok(m.how === "part" && Math.abs(m.t - 0.5 * 70 + 3) < 1.5, `position carried into the subtopic file (${m.t})`);
+  console.log("per-subtopic sets: checked");
 }
 console.log(`${switches} switches checked, ${byPart} matched by subtopic id, ${fails} failures`);
 process.exit(fails ? 1 : 0);

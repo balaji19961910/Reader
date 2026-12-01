@@ -22,6 +22,7 @@ export interface VTrack {
   kind: string;
   duration: number;
   marks: VMark[];
+  sid?: string; // a per-subtopic file: the subtopic it holds ("pol1-07"); its set is the chapter's files of one kind, voice and version
 }
 export interface Choice {
   kind?: string; // listening kind (typeOf)
@@ -43,6 +44,25 @@ const uniq = <T,>(xs: T[]) => [...new Set(xs)];
 /** The kinds of listening a chapter has, best first (tracks arrive best-first). */
 export const kindsOf = (tracks: VTrack[]) => uniq(tracks.map(typeOf));
 
+// ---- per-subtopic files ---------------------------------------------------------------------------------------
+/** Files of one kind, voice and version form a set (one file, or one file per subtopic). */
+export const setKey = (t: VTrack) => `${typeOf(t)}|${t.voice}|${variantOf(t)}`;
+const sidNum = (t: VTrack) => Number((t.sid || "").split("-").pop()) || 0;
+/** The files of `t`'s set in listening order (subtopic order for per-subtopic files). */
+export function setOf<T extends VTrack>(tracks: T[], t: T): T[] {
+  if (!t.sid) return [t];
+  return tracks.filter((x) => x.sid && setKey(x) === setKey(t)).sort((a, b) => sidNum(a) - sidNum(b));
+}
+/** The next (dir 1) or previous (dir -1) file of a per-subtopic set, or null. */
+export function neighbour<T extends VTrack>(tracks: T[], t: T, dir: 1 | -1): T | null {
+  const s = setOf(tracks, t);
+  const i = s.findIndex((x) => x.id === t.id);
+  return i >= 0 ? s[i + dir] || null : null;
+}
+const holds = (t: VTrack, partId?: string) => !!partId && (t.sid === partId || t.marks.some((m) => m.id === partId));
+/** Of several candidate files, the one that holds `partId` (else the first). */
+const pickIn = <T extends VTrack>(c: T[], partId?: string): T => c.find((t) => holds(t, partId)) || c[0];
+
 /**
  * The track to play for a chapter: the chapter's own choice first, then the preferred voice, then the best track.
  * Each part of the choice is kept when it can be (a voice without that version still gets that voice).
@@ -53,21 +73,30 @@ export function choose<T extends VTrack>(tracks: T[], preferredVoice: string, c:
   const ofKind = tracks.filter((t) => typeOf(t) === kind);
   const voice = [c.voice, preferredVoice].find((v) => v && ofKind.some((t) => t.voice === v)) || ofKind[0].voice;
   const ofVoice = ofKind.filter((t) => t.voice === voice);
-  return (c.variant !== undefined && ofVoice.find((t) => variantOf(t) === c.variant)) || ofVoice[0];
+  const variant = c.variant !== undefined && ofVoice.some((t) => variantOf(t) === c.variant) ? c.variant : variantOf(ofVoice[0]);
+  return setOf(tracks, ofVoice.find((t) => variantOf(t) === variant)!)[0]; // per-subtopic sets start at their first subtopic
 }
 export const choiceOf = (t: VTrack): Choice => ({ kind: typeOf(t), voice: t.voice, variant: variantOf(t) });
 
 /** What the player can switch to from `cur`: other voices (same kind), other versions (same kind and voice), other kinds. */
-export function alternatives<T extends VTrack>(tracks: T[], cur: T) {
+export function alternatives<T extends VTrack>(tracks: T[], cur: T, partId?: string) {
   const kind = typeOf(cur);
   const ofKind = tracks.filter((t) => typeOf(t) === kind);
   const variant = variantOf(cur);
   const voices = uniq(ofKind.map((t) => t.voice)).map((voice) => {
     const mine = ofKind.filter((t) => t.voice === voice);
-    return { voice, track: mine.find((t) => variantOf(t) === variant) || mine[0] };
+    const same = mine.filter((t) => variantOf(t) === variant);
+    return { voice, track: pickIn(same.length ? same : mine, partId) };
   });
-  const versions = ofKind.filter((t) => t.voice === cur.voice).map((track) => ({ variant: variantOf(track), track }));
-  const kinds = kindsOf(tracks).map((k) => ({ kind: k, track: choose(tracks, cur.voice, { kind: k, voice: cur.voice, variant }) as T }));
+  const mineV = ofKind.filter((t) => t.voice === cur.voice);
+  const versions = uniq(mineV.map(variantOf)).map((v) => {
+    const c = mineV.filter((t) => variantOf(t) === v);
+    return { variant: v, track: c.some((t) => t.id === cur.id) ? cur : pickIn(c, partId) };
+  });
+  const kinds = kindsOf(tracks).map((k) => {
+    const first = choose(tracks, cur.voice, { kind: k, voice: cur.voice, variant }) as T;
+    return { kind: k, track: k === kind ? cur : pickIn(setOf(tracks, first), partId) };
+  });
   return { voices, versions, kinds };
 }
 

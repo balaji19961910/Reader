@@ -2046,3 +2046,20 @@ body[data-theme="dark"] #study-root[data-notescheme="auto"], body[data-theme="bl
 .su-easy { font-size: 14px; line-height: 1.45; padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, var(--accent) 8%, transparent); }
 .su-easy .open-btn { margin-top: 6px; }
 .su-or { font-size: 13px; opacity: 0.7; }
+
+/* ---- download state chips: blue and filling while downloading, green when the file is here ---- */
+.dl-chip {
+  display: inline-flex; align-items: center; gap: 4px; vertical-align: middle; white-space: nowrap;
+  font-size: 12px; font-weight: 600; line-height: 1; padding: 4px 8px; border-radius: 999px; margin-left: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.dl-live {
+  --dl: #2563eb;
+  color: var(--dl);
+  border: 1px solid color-mix(in srgb, var(--dl) 45%, transparent);
+  background: linear-gradient(90deg, color-mix(in srgb, var(--dl) 24%, transparent) var(--p, 0%), color-mix(in srgb, var(--dl) 6%, transparent) var(--p, 0%));
+  transition: background 0.4s linear;
+}
+.dl-done { --ok: #15803d; color: var(--ok); background: color-mix(in srgb, var(--ok) 12%, transparent); border: 1px solid color-mix(in srgb, var(--ok) 35%, transparent); }
+body:is([data-theme="dark"], [data-theme="nord"], [data-theme="solarizeddark"]) .dl-live { --dl: #60a5fa; }
+body:is([data-theme="dark"], [data-theme="nord"], [data-theme="solarizeddark"]) .dl-done { --ok: #4ade80; }

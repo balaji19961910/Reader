@@ -29,6 +29,7 @@ import { buildInventory, inventoryFingerprint, parseInventory, renderInventory, 
 import { getBook as dbGetBook, listBooks } from "./db";
 import { localItems, readAll as readFolderBook } from "./localSources";
 import { mergeShared, type SharedFile } from "./sharedSettings";
+import { neighbour, setOf } from "./audioVariants";
 import { alternatives, choiceOf, choose, mapPosition, typeOf, variantLabel, variantOf, type Choice } from "./audioVariants";
 /** Books in the app plus books in this device's folders (not yet opened), for the device's file list. */
 async function allLocalBooks() {
@@ -77,6 +78,7 @@ export interface Track {
   duration: number;
   marks: Mark[];
   mime: string;
+  sid?: string; // per-subtopic file: the subtopic it holds; the chapter's files of one kind+voice+version form a set
 }
 export interface Chapter {
   key: string;
@@ -243,7 +245,7 @@ export function planDownloads(
   const wanted: Track[] = [];
   for (const c of wantedChapters(library.chapters, state.current, state.upNext, s.keepAhead)) {
     const t = pickTrack(c, s.voice, choices[c.key]);
-    if (t && !pos[t.id]?.finished) wanted.push(t);
+    if (t) for (const x of setOf(c.tracks, t)) if (!pos[x.id]?.finished) wanted.push(x); // a per-subtopic set comes whole
   }
   const wantedIds = new Set(wanted.map((t) => t.id));
   const remove: string[] = [];
@@ -1229,6 +1231,7 @@ window.addEventListener("study-state", (e) => {
   tick();
 });
 
+let advancedFrom = "";
 function tick() {
   if (!now) return;
   setPos(now.track.id, now.pos, now.dur);
@@ -1237,6 +1240,15 @@ function tick() {
     lastSave = ts;
     savePos();
     saveDl();
+  }
+  // a per-subtopic file that played to its end: go on with the next subtopic's file
+  if (!now.playing && now.track.sid && now.dur && now.pos >= now.dur - 1.5 && advancedFrom !== now.track.id) {
+    const next = neighbour(now.chapter.tracks, now.track, 1);
+    if (next) {
+      advancedFrom = now.track.id;
+      void play(next, now.chapter, 0).catch((e) => toast(String(e?.message || e)));
+      return;
+    }
   }
   if (positions[now.track.id]?.finished && !now.playing) void runRules();
   paintPlayer();
@@ -1304,6 +1316,15 @@ function jumpMark(dir: number) {
   const i = markAt(now.track, now.pos);
   // "previous" within the first 3 s of a mark goes to the mark before it
   const target = dir < 0 && i >= 0 && now.pos - marks[i].t < 3 ? i - 1 : dir < 0 ? i : i + 1;
+  // per-subtopic files: past the first or last mark, go to the previous or next subtopic's file
+  if ((target < 0 || target >= marks.length) && now.track.sid) {
+    const other = neighbour(now.chapter.tracks, now.track, target < 0 ? -1 : 1);
+    if (other) {
+      const at = target < 0 ? (other.marks.length ? other.marks[other.marks.length - 1].t : 0) : 0;
+      void play(other, now.chapter, at).catch((e) => toast(String(e?.message || e)));
+      return;
+    }
+  }
   if (target < 0) return cmd("seek", 0);
   if (target < marks.length) cmd("seek", marks[target].t);
 }
@@ -1636,10 +1657,35 @@ function rerender() {
   });
 }
 
-function paintProgress(id: string) {
+/** "42 of 115 MB · 37%" for a download in progress. */
+function dlText(id: string): string {
   const f = inflight.get(id);
-  for (const el of document.querySelectorAll<HTMLElement>(`[data-dl="${id}"]`))
-    el.textContent = f ? `${Math.round((100 * f.done) / (f.total || 1))}%` : "";
+  if (!f) return "";
+  const total = f.total || trackIndex.get(id)?.track.size || 0;
+  const pct = total ? Math.min(100, Math.round((100 * f.done) / total)) : 0;
+  return total ? `${(f.done / 1e6).toFixed(f.done < 1e7 ? 1 : 0)} of ${mb(total)} · ${pct}%` : `${mb(f.done)}`;
+}
+const dlPct = (id: string) => {
+  const f = inflight.get(id);
+  const total = f?.total || trackIndex.get(id)?.track.size || 0;
+  return f && total ? Math.min(100, (100 * f.done) / total) : 0;
+};
+/** Where a downloaded file is, in words: "on this Mac", "on this phone". */
+function hereName(): string {
+  const k = deviceKind();
+  return k === "mac" ? "on this Mac" : k === "android" ? "on this phone" : k === "ios" ? "on this iPad" : "on this device";
+}
+/** The download state of a track as a coloured chip: filling while it downloads, green when it is here. */
+function dlChip(id: string): string {
+  if (downloads[id]) return `<span class="dl-chip dl-done">✓ ${hereName()}</span>`;
+  if (inflight.has(id)) return `<span class="dl-chip dl-live" data-dlchip="${id}" style="--p:${dlPct(id).toFixed(1)}%">⬇︎ <span data-dl="${id}">${dlText(id)}</span></span>`;
+  return "";
+}
+function paintProgress(id: string) {
+  const t = dlText(id);
+  for (const el of document.querySelectorAll<HTMLElement>(`[data-dl="${id}"]`)) el.textContent = t;
+  const p = `${dlPct(id).toFixed(1)}%`;
+  for (const el of document.querySelectorAll<HTMLElement>(`[data-dlchip="${id}"]`)) el.style.setProperty("--p", p);
 }
 
 // ---- home ------------------------------------------------------------------
@@ -1676,14 +1722,23 @@ function renderHome() {
   if (su) body.insertAdjacentHTML("afterbegin", su);
 }
 
+/** A track's set (per-subtopic files) with its length and how much of it is heard. */
+function setInfo(c: Chapter, t: Track) {
+  const files = setOf(c.tracks, t);
+  const total = files.reduce((n, x) => n + (x.duration || 0), 0);
+  const heard = files.reduce((n, x) => n + progressOf(x) * (x.duration || 0), 0);
+  return { files, total, size: files.reduce((n, x) => n + (x.size || 0), 0), pct: total ? heard / total : 0 };
+}
 function chapterRow(c: Chapter): string {
   const t = pickTrack(c, cfg.voice, chosen[c.key]);
-  const pct = Math.round(progressOf(t) * 100);
-  const dl = t && downloads[t.id] ? "⬇︎ on phone" : t && inflight.has(t.id) ? `<span data-dl="${t.id}"></span>` : "";
+  const si = t ? setInfo(c, t) : null;
+  const pct = Math.round((si && si.files.length > 1 ? si.pct : progressOf(t)) * 100);
+  // the audio file, not listening progress (that is the % on the right)
+  const dl = t ? dlChip(t.id) : "";
   const up = st.upNext.indexOf(c.key);
   return `<button class="st-row" data-chapter="${esc(c.key)}">
     <span class="st-row-main"><span class="st-row-title">${esc(c.title)}</span>
-    <span class="st-row-sub">${t ? `${esc(t.voice)} · ${esc(trackLabel(t))} · ${fmt(t.duration)}` : "no audio"} ${dl ? "· " + dl : ""}${up >= 0 ? ` · Up next #${up + 1}` : ""}</span>
+    <span class="st-row-sub">${t ? `${esc(t.voice)} · ${esc(trackLabel(t))} · ${fmt(si && si.files.length > 1 ? si.total : t.duration)}${si && si.files.length > 1 ? ` · ${si.files.length} files` : ""}` : "no audio"} ${dl}${up >= 0 ? ` · Up next #${up + 1}` : ""}</span>
     <span class="st-bar"><span style="width:${pct}%"></span></span></span>
     <span class="st-pct">${pct ? pct + "%" : ""}</span></button>`;
 }
@@ -1756,7 +1811,8 @@ function renderDownloads(body: HTMLElement) {
     <button class="open-btn" data-act="rules">Apply rules now</button>`;
   for (const [id, f] of inflight) {
     const info = trackIndex.get(id);
-    html += `<div class="st-dlrow"><span>${esc(info?.chapter.title || id)} — ${esc(info?.track.voice || "")}</span><span data-dl="${id}">${Math.round((100 * f.done) / (f.total || 1))}%</span></div>`;
+    void f;
+    html += `<div class="st-dlrow"><span>${esc(info?.chapter.title || id)} — ${esc(info?.track.voice || "")}</span>${dlChip(id)}</div>`;
   }
   for (const id of ids.sort((a, b) => downloads[b].lastPlayed - downloads[a].lastPlayed)) {
     const info = trackIndex.get(id);
@@ -2261,7 +2317,7 @@ function openChapter(key: string) {
 
 /** Chips to choose what to hear: kind, voice, version. Used on the chapter page and in the player's sheet. */
 function choiceChips(c: Chapter, cur: Track, playingPart?: string): string {
-  const alt = alternatives(c.tracks, cur);
+  const alt = alternatives(c.tracks, cur, playingPart);
   const state = (t: Track) => (downloads[t.id] ? "✓" : inflight.has(t.id) ? `<span data-dl="${t.id}"></span>` : "");
   const lacks = (t: Track) => !!playingPart && t.marks.some((m) => m.id) && !t.marks.some((m) => m.id === playingPart);
   const chip = (t: Track, label: string, on: boolean, star = false) =>
@@ -2296,22 +2352,32 @@ function renderChapter() {
   }
   html += choiceChips(c, now?.chapter.key === c.key ? now.track : track);
   if (track) {
-    const p = positions[track.id];
-    const have = !!downloads[track.id];
-    const busy = inflight.has(track.id);
+    // a per-subtopic set: play/download it as one; the Parts list runs through every file
+    const si = setInfo(c, track);
+    const files = si.files;
+    const many = files.length > 1;
+    const cur = files.find((x) => x.id === now?.track.id) || files.slice().sort((a, b) => (positions[b.id]?.updated || 0) - (positions[a.id]?.updated || 0))[0] || track;
+    const p = positions[cur.id];
+    const have = files.every((x) => downloads[x.id]);
+    const busy = files.some((x) => inflight.has(x.id));
+    const partsN = files.reduce((n, x) => n + x.marks.length, 0);
     html += `<div class="st-track">
-      <div><b>${fmt(track.duration)}</b> · ${mb(track.size)} · ${track.marks.length} parts${p ? ` · at ${fmt(p.t)}${p.finished ? " (finished)" : ""}` : ""}</div>
+      <div><b>${fmt(si.total)}</b> · ${mb(si.size)} · ${partsN} parts${many ? ` in ${files.length} files` : ""}${p ? ` · at ${many ? `${esc(cur.sid || "")} ` : ""}${fmt(p.t)}${p.finished ? " (finished)" : ""}` : ""}</div>
       <div class="st-actions">
-        <button class="open-btn" data-play="${track.id}">${ICON.play} ${p && !p.finished && p.t > 5 ? "Resume" : "Play"}</button>
-        ${have ? `<button class="open-btn ghost" data-rm="${track.id}">Remove from phone</button>` : busy ? `<span class="st-note">Downloading <span data-dl="${track.id}"></span></span>` : `<button class="open-btn ghost" data-get="${track.id}">⬇︎ Download</button>`}
+        <button class="open-btn" data-play="${cur.id}">${ICON.play} ${p && !p.finished && p.t > 5 ? "Resume" : "Play"}</button>
+        ${have ? `<button class="open-btn ghost" data-rm="${track.id}">Remove ${hereName().replace("on ", "from ")}</button>` : busy ? files.map((x) => dlChip(x.id)).join("") : `<button class="open-btn ghost" data-get="${track.id}">⬇︎ Download${many ? ` ${files.length} files` : ""}</button>`}
       </div></div>
       <h3 class="st-h">Parts</h3><div class="st-marks">`;
-    const curMark = now?.track.id === track.id ? markAt(track, now.pos) : -1;
-    track.marks.forEach((m, i) => {
-      html += `<button class="st-mark ${i === curMark ? "on" : ""}" data-seek="${track.id}" data-t="${m.t}">
-        <span class="st-mark-t">${fmt(m.t)}</span><span class="st-mark-title">${esc(m.title)}</span>
-        ${m.id ? `<span class="st-mark-id" data-sidnote="${esc(c.note || "")}" data-sid="${m.id}">${m.id}</span>` : ""}</button>`;
-    });
+    let offset = 0;
+    for (const f of files) {
+      const curMark = now?.track.id === f.id ? markAt(f, now.pos) : -1;
+      f.marks.forEach((m, i) => {
+        html += `<button class="st-mark ${i === curMark ? "on" : ""}" data-seek="${f.id}" data-t="${m.t}">
+        <span class="st-mark-t">${fmt(offset + m.t)}</span><span class="st-mark-title">${esc(m.title)}</span>
+        ${m.id ? `<span class="st-mark-id" data-sidnote="${esc(c.note || "")}" data-sid="${m.id}">${m.id}</span>` : ""}${!have && !downloads[f.id] && many ? `<small class="st-mark-dl">not here</small>` : ""}</button>`;
+      });
+      offset += f.duration || 0;
+    }
     html += `</div>`;
   }
   $("#study-chapter-body").innerHTML = html;
@@ -2492,13 +2558,22 @@ function paintFull() {
   if (!now) return closeFull();
   const t = now.track;
   const dur = Math.max(1, now.dur || t.duration);
-  if (fullTrack !== t.id) {
-    // new track: parts list and part ticks on the whole-track bar
-    fullTrack = t.id;
-    $("#sf-parts").innerHTML = t.marks
-      .map(
-        (m) => `<button class="st-mark" data-seek="${t.id}" data-t="${m.t}"><span class="st-mark-t">${fmt(m.t)}</span><span class="st-mark-title">${esc(m.title)}</span>${m.id ? `<span class="st-mark-id">${esc(m.id)}</span>` : ""}</button>`,
-      )
+  const files = setOf(now.chapter.tracks, t); // one file, or every per-subtopic file of the set
+  const setId = files.map((f) => f.id).join(",");
+  if (fullTrack !== setId) {
+    // new track or set: parts list and part ticks on the whole-track bar
+    fullTrack = setId;
+    let offset = 0;
+    $("#sf-parts").innerHTML = files
+      .map((f) => {
+        const h = f.marks
+          .map(
+            (m) => `<button class="st-mark" data-seek="${f.id}" data-t="${m.t}"><span class="st-mark-t">${fmt(offset + m.t)}</span><span class="st-mark-title">${esc(m.title)}</span>${m.id ? `<span class="st-mark-id">${esc(m.id)}</span>` : ""}</button>`,
+          )
+          .join("");
+        offset += f.duration || 0;
+        return h;
+      })
       .join("");
     $("#sf-ticks").innerHTML = t.marks.map((m) => `<i style="left:${(100 * m.t) / dur}%"></i>`).join("");
   }
@@ -2510,7 +2585,9 @@ function paintFull() {
   $("#sf-part").textContent = m?.title || now.chapter.title;
   $("#sf-voice").innerHTML = `🎙 ${esc(t.voice)} · ${esc(trackLabel(t))}`;
   ($("#sf-voice") as HTMLElement).hidden = now.chapter.tracks.length < 2;
-  $("#sf-partno").textContent = t.marks.length ? `Part ${i + 1} of ${t.marks.length}` : "";
+  const before = files.slice(0, Math.max(0, files.findIndex((f) => f.id === t.id))).reduce((n, f) => n + f.marks.length, 0);
+  const allParts = files.reduce((n, f) => n + f.marks.length, 0);
+  $("#sf-partno").textContent = allParts ? `Part ${before + i + 1} of ${allParts}` : "";
   $("#sf-play").innerHTML = now.playing ? ICON.pause : ICON.play;
   $("#sf-rate").textContent = `${cfg.rate}×`;
   if (!fullDrag) {
@@ -2528,10 +2605,11 @@ function paintFull() {
     $("#sf-pos").textContent = fmt(now.pos);
     $("#sf-left").textContent = `−${fmt(dur - now.pos)} of ${fmt(dur)}`;
   }
-  document.querySelectorAll<HTMLElement>("#sf-parts .st-mark").forEach((el, k) => el.classList.toggle("on", k === i));
-  if (i !== fullPart) {
+  for (const el of document.querySelectorAll<HTMLElement>("#sf-parts .st-mark"))
+    el.classList.toggle("on", el.dataset.seek === t.id && !!m && Number(el.dataset.t) === m.t);
+  if (before + i !== fullPart) {
     // a new part (played on, jumped, typed a time): keep it in view in the list
-    fullPart = i;
+    fullPart = before + i;
     const list = $("#sf-parts");
     const on = list.querySelector<HTMLElement>(".st-mark.on");
     if (on) list.scrollTo({ top: on.offsetTop - list.clientHeight / 3, behavior: "smooth" });
@@ -2968,11 +3046,12 @@ async function onClick(e: MouseEvent) {
   }
   if (d.get) {
     const info = trackIndex.get(d.get);
-    if (info) download(info.track, true).catch((err) => toast(String(err?.message || err)));
+    if (info) for (const x of setOf(info.chapter.tracks, info.track)) download(x, true).catch((err) => toast(String(err?.message || err)));
     return rerender();
   }
   if (d.rm) {
-    await removeDownload(d.rm);
+    const info = trackIndex.get(d.rm);
+    for (const x of info ? setOf(info.chapter.tracks, info.track) : [{ id: d.rm }]) await removeDownload(x.id);
     return rerender();
   }
   if (d.seek) {

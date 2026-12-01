@@ -228,3 +228,15 @@ reading positions, bookmarks, highlights, review schedules and settings stay on 
   Devices signed in before 1 Dec need **Reconnect Drive** once (the Set up card asks).
 - Together with Wi-Fi sync: the token reaches a new device through Drive anywhere with internet, and through Wi-Fi at
   home without internet.
+
+## Download chips and per-subtopic audio files (1 Dec 2026)
+
+- **Download state** on chapter rows, the chapter page and On phone: a blue chip that fills while it downloads
+  (`⬇ 42 of 115 MB · 37%`) and a green one when the file is here (`✓ on this Mac` / `✓ on this phone`). The listening
+  % stays on the right of the row.
+- **Per-subtopic files:** a track may carry `sid` (its subtopic). The chapter's files of one kind, voice and version form
+  a set (`setOf` in `src/audioVariants.ts`): it downloads and is removed as one, the Parts list and the full player run
+  through every file (times add up), the next file starts when one ends, next/previous part cross files, and voice or
+  version switches land in the file of the same subtopic. `build_library.py` sets `sid` from the file name
+  (`12 pol1-07 … - spoken.m4b`) and calls the kind "… (per subtopic)". Limit: on Android with the screen off the next
+  file starts when the app wakes; a native queue in StudyService would make it gapless.

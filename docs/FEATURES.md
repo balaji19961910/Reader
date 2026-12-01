@@ -195,3 +195,22 @@ reading positions, bookmarks, highlights, review schedules and settings stay on 
   previous/next part, speed, parts list. Back or ⌄ closes it.
 - **Buttons:** Study tabs are one segmented bar (labels never spill), voice chips are one centred line, and the player's
   seek bars show their track again (`--pct`, not `--fill`).
+
+## Git once, Wi-Fi for the rest (1 Dec 2026)
+
+- **Connect your notes card:** a device without git that knows the repository (from `.reader/config.json` → `git`, or the
+  Drive library's `vault` field) offers *Open GitHub* (a pre-filled fine-grained token form) and a field to paste the
+  token. The ⚙ form is pre-filled with the repository too.
+- **Token over Wi-Fi:** `GET /reader/git` gives a paired device the repository, branch and token, sealed with AES-GCM
+  under a key made from the pair key (the LAN channel is plain HTTP with signed requests). Unpaired or forged requests
+  get 401. So the token is typed on one device; every device paired with it connects itself.
+- **Wi-Fi sync always on:** on start, every 10 minutes, when the app comes back and after pairing — not only without
+  internet. Notes: the newer vault copy comes over, and a device with no copy may start from a paired one
+  (`canStartFrom`: config present, ≥ 20 files). Progress: merged both ways.
+- **Audio over Wi-Fi:** a download asks paired devices first (`/reader/audio-has`, then `/reader/audio` in 4 MB chunks);
+  Drive is only the fallback, so a phone needs no Drive for audio when the Mac is around. A device sends tracks it has
+  downloaded; the Mac app also sends tracks from Google Drive's folder on the Mac (`drive_audio`: found by name and size
+  under `My Drive/<audioRoot>`). Android writes the chunks into the native player's files (`studyPart*`), so the car
+  and the notification player work as before.
+- Tested: two Node devices running `src/lan.ts` (token arrives, never in clear on the wire; 401 when unpaired or
+  forged); a 97 MB track Node → emulator and back, byte-identical; `cargo test` finds a track in a fake Drive folder.

@@ -310,7 +310,8 @@ pub fn run() {
             lan::lan_fetch,
             lan::pick_folder,
             lan::list_dir,
-            lan::read_file_range
+            lan::read_file_range,
+            lan::drive_audio
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")

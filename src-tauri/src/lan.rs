@@ -351,6 +351,55 @@ mod folders {
         Ok(out)
     }
 
+    /// A study audio file in Google Drive's folder on this Mac (Drive for desktop), found by name and size under
+    /// ~/Library/CloudStorage/*/My Drive/<audio_root>/. Lets the Mac send audio to a paired phone over Wi-Fi.
+    /// Returns "" when it is not there. The folder listing is kept for a minute.
+    #[tauri::command]
+    pub fn drive_audio(audio_root: String, name: String, size: u64) -> String {
+        use std::collections::HashMap;
+        use std::sync::{Mutex, OnceLock};
+        use std::time::{Duration, Instant};
+        static INDEX: OnceLock<Mutex<(Option<Instant>, String, HashMap<(String, u64), String>)>> = OnceLock::new();
+        if audio_root.contains("..") || audio_root.starts_with('/') {
+            return String::new();
+        }
+        let cell = INDEX.get_or_init(|| Mutex::new((None, String::new(), HashMap::new())));
+        let mut g = cell.lock().unwrap();
+        let stale = g.0.map_or(true, |t| t.elapsed() > Duration::from_secs(60)) || g.1 != audio_root;
+        if stale || !g.2.contains_key(&(name.clone(), size)) && g.0.map_or(true, |t| t.elapsed() > Duration::from_secs(10)) {
+            let mut map = HashMap::new();
+            let home = std::env::var("HOME").unwrap_or_default();
+            let cloud = std::path::Path::new(&home).join("Library/CloudStorage");
+            fn walk(dir: &std::path::Path, depth: u8, map: &mut HashMap<(String, u64), String>) {
+                let Ok(rd) = std::fs::read_dir(dir) else { return };
+                for e in rd.flatten() {
+                    let n = e.file_name().to_string_lossy().into_owned();
+                    if n.starts_with('.') {
+                        continue;
+                    }
+                    let Ok(md) = e.metadata() else { continue };
+                    if md.is_dir() {
+                        if depth < 6 {
+                            walk(&e.path(), depth + 1, map);
+                        }
+                    } else {
+                        map.insert((n, md.len()), e.path().to_string_lossy().into_owned());
+                    }
+                }
+            }
+            if let Ok(rd) = std::fs::read_dir(&cloud) {
+                for acct in rd.flatten() {
+                    let root = acct.path().join("My Drive").join(&audio_root);
+                    if root.is_dir() {
+                        walk(&root, 0, &mut map);
+                    }
+                }
+            }
+            *g = (Some(Instant::now()), audio_root.clone(), map);
+        }
+        g.2.get(&(name, size)).cloned().unwrap_or_default()
+    }
+
     /// Part of a file (same-Wi-Fi copies send books in 4 MB chunks).
     #[tauri::command]
     pub fn read_file_range(path: String, offset: u64, len: u64) -> Result<tauri::ipc::Response, String> {
@@ -378,6 +427,10 @@ mod folders_mobile {
     pub fn read_file_range(_path: String, _offset: u64, _len: u64) -> Result<Vec<u8>, String> {
         Err("native bridge".into())
     }
+    #[tauri::command]
+    pub fn drive_audio(_audio_root: String, _name: String, _size: u64) -> String {
+        String::new()
+    }
 }
 #[cfg(any(target_os = "android", target_os = "ios"))]
 pub use folders_mobile::*;
@@ -403,5 +456,20 @@ mod tests {
         let _ = r; // the Response holds bytes 3..7 ("3456"); its content is checked through the app
         assert!(list_dir(root.join("missing").to_string_lossy().into_owned()).is_err());
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn finds_audio_in_a_drive_folder_by_name_and_size() {
+        let home = std::env::temp_dir().join(format!("reader-drive-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let audio = home.join("Library/CloudStorage/GoogleDrive-someone/My Drive/UPSC Audio/CH-01/Ava/v2");
+        std::fs::create_dir_all(&audio).unwrap();
+        std::fs::write(audio.join("12 Ch1 - spoken.m4b"), vec![0u8; 1234]).unwrap();
+        std::env::set_var("HOME", &home);
+        let got = drive_audio("UPSC Audio".into(), "12 Ch1 - spoken.m4b".into(), 1234);
+        assert!(got.ends_with("UPSC Audio/CH-01/Ava/v2/12 Ch1 - spoken.m4b"), "{got}");
+        assert_eq!(drive_audio("UPSC Audio".into(), "12 Ch1 - spoken.m4b".into(), 999), ""); // same name, other size
+        assert_eq!(drive_audio("../etc".into(), "passwd".into(), 1), ""); // stays inside My Drive
+        std::fs::remove_dir_all(&home).unwrap();
     }
 }

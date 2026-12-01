@@ -2035,3 +2035,11 @@ body[data-theme="dark"] #study-root[data-notescheme="auto"], body[data-theme="bl
 #study-tabs .chip.on { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .st-dlrow .chip { flex: 0 0 auto; width: auto; min-width: 0; padding: 6px 12px; }
 .sf-hint { flex-basis: 100%; font-size: 12px; opacity: 0.65; }
+.su-git { flex-direction: column; align-items: stretch; gap: 8px; }
+.su-list { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 10px; }
+.su-list li { line-height: 1.45; }
+.su-list small { opacity: 0.75; }
+.su-list .open-btn { margin: 4px 0; }
+.su-list .st-input { margin-top: 6px; width: 100%; box-sizing: border-box; }
+.su-git > .open-btn { align-self: flex-start; }
+.su-git > span { flex: 0 0 auto; }

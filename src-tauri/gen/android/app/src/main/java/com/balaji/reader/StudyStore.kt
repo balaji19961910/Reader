@@ -96,6 +96,43 @@ object StudyStore {
     running.remove(id)?.interrupt()
   }
 
+  // ---- copies over Wi-Fi from a paired device (the page fetches the chunks, these write them) --------------
+  /** Start a copy: an empty <id>.part. */
+  fun partStart(ctx: Context, id: String) {
+    File(dir(ctx), "${safe(id)}.part").writeBytes(ByteArray(0))
+  }
+  /** Append one chunk at [offset] (chunks arrive in order). Returns the new length, or -1 when out of order. */
+  fun partWrite(ctx: Context, id: String, offset: Long, bytes: ByteArray): Long {
+    val part = File(dir(ctx), "${safe(id)}.part")
+    if (part.length() != offset) return -1
+    java.io.FileOutputStream(part, true).use { it.write(bytes) }
+    return part.length()
+  }
+  /** Finish a copy: the .part becomes <id>.audio when it has [size] bytes. */
+  fun partFinish(ctx: Context, id: String, size: Long): Boolean {
+    val part = File(dir(ctx), "${safe(id)}.part")
+    if (part.length() != size) {
+      part.delete()
+      return false
+    }
+    return part.renameTo(audioFile(ctx, safe(id)))
+  }
+  fun partAbort(ctx: Context, id: String) {
+    File(dir(ctx), "${safe(id)}.part").delete()
+  }
+  /** Part of a downloaded track, for a paired device that copies it (null when this device does not have it). */
+  fun readChunk(ctx: Context, id: String, offset: Long, len: Int): ByteArray? {
+    val f = audioFile(ctx, safe(id))
+    if (!f.exists() || offset < 0 || offset > f.length()) return null
+    java.io.RandomAccessFile(f, "r").use { raf ->
+      raf.seek(offset)
+      val n = minOf(len.toLong(), f.length() - offset).toInt()
+      val buf = ByteArray(n)
+      raf.readFully(buf)
+      return buf
+    }
+  }
+
   fun onWifi(ctx: Context): Boolean {
     val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
     val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false

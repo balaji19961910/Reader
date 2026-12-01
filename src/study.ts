@@ -36,7 +36,7 @@ async function allLocalBooks() {
   return [...books, ...localItems().filter((i) => !have.has(i.id)).map((i) => ({ id: i.id, title: i.title, fileName: i.fileName, size: i.size }))];
 }
 import { deviceKind } from "./devices";
-import { forget as lanForget, getBook as lanGetBook, importReceived, lanAvailable, openPairing, pair as lanPair, pairedDevices, peerProgress, peerVaultFile, peerVaultIndex, peers as lanPeers, startLan } from "./lan";
+import { forget as lanForget, getBook as lanGetBook, importReceived, lanAvailable, openPairing, pair as lanPair, pairedDevices, peerAudioSize, getAudio as lanGetAudio, peerGit, peerProgress, peerVaultFile, peerVaultIndex, peers as lanPeers, startLan } from "./lan";
 import { adoptVaultFrom } from "./vault";
 import { isCloudSynced } from "./cloud";
 import { bigText, configPathIn, forgetVault, loadVault, putProgressFile, setVaultConf, syncVault, vaultConf, type VaultConfig, type VaultData } from "./vault";
@@ -107,6 +107,7 @@ export interface Library {
   chapters: Chapter[];
   notes: Note[];
   pages: Page[];
+  vault?: { repo?: string; branch?: string }; // Drive library: the vault's repository, so a device can offer it
 }
 
 // ---- persisted state ------------------------------------------------------
@@ -326,6 +327,22 @@ async function download(t: Track, manual: boolean): Promise<void> {
     dlWaiters.set(t.id, [...(dlWaiters.get(t.id) || []), { ok, err }]);
   });
   if (inflight.has(t.id)) return wait;
+  // same Wi-Fi first: a paired device that has this track (its copy, or the Mac's Drive folder) sends it
+  const peer = await audioPeer(t);
+  if (peer) {
+    try {
+      await wifiAudio(t, peer, manual);
+      toast(`Got “${t.voice} · ${typeOf(t)}” from ${peer} over Wi-Fi.`);
+      return wait;
+    } catch (e: any) {
+      inflight.delete(t.id);
+      if (/cancelled/.test(String(e?.message))) {
+        dlFinished(t.id, "cancelled");
+        return wait;
+      }
+      // fall back to Drive below
+    }
+  }
   const token = await driveToken();
   if (isNative()) {
     inflight.set(t.id, { done: 0, total: t.size });
@@ -362,6 +379,105 @@ async function download(t: Track, manual: boolean): Promise<void> {
   return wait;
 }
 const pendingManual = new Map<string, boolean>();
+
+// ---- audio over Wi-Fi ---------------------------------------------------------------------------------------
+const u8b64 = (u: Uint8Array) => {
+  let s = "";
+  for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000));
+  return btoa(s);
+};
+const macApp = () => !isNative() && !!(window as any).__TAURI_INTERNALS__ && /Mac/i.test(navigator.userAgent);
+const drivePaths = new Map<string, string>(); // track id → file in Google Drive's folder on this Mac
+async function tauriInvoke<T>(cmd: string, args: Record<string, unknown>): Promise<T> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<T>(cmd, args);
+}
+/** The size of a track this device can send to a paired device, or null. */
+async function audioWeCanSend(id: string): Promise<number | null> {
+  if (downloads[id]) {
+    if (isNative()) {
+      try {
+        const f = (JSON.parse(N().studyFiles() || "[]") as { id: string; size: number }[]).find((x) => x.id === id);
+        if (f?.size) return f.size;
+      } catch {
+        /* fall through */
+      }
+    } else {
+      const b = await get<Blob>(BLOB + id);
+      if (b?.size) return b.size;
+    }
+  }
+  const info = trackIndex.get(id);
+  if (info && macApp()) {
+    const path = await tauriInvoke<string>("drive_audio", { audioRoot: vaultCfg?.media?.audioRoot || "UPSC Audio", name: info.track.name, size: info.track.size }).catch(() => "");
+    if (path) {
+      drivePaths.set(id, path);
+      return info.track.size;
+    }
+  }
+  return null;
+}
+async function audioChunk(id: string, off: number, len: number): Promise<Uint8Array | null> {
+  if (downloads[id]) {
+    if (isNative()) {
+      const b = N().studyReadChunk(id, off, len) as string;
+      if (b) {
+        const bin = atob(b);
+        const u = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+        return u;
+      }
+    } else {
+      const blob = await get<Blob>(BLOB + id);
+      if (blob) return new Uint8Array(await blob.slice(off, off + len).arrayBuffer());
+    }
+  }
+  const path = drivePaths.get(id) || ((await audioWeCanSend(id)) ? drivePaths.get(id) : "");
+  if (path) return new Uint8Array(await tauriInvoke<ArrayBuffer>("read_file_range", { path, offset: off, len }));
+  return null;
+}
+/** The first paired device on this Wi-Fi that has the whole track. */
+async function audioPeer(t: Track): Promise<string | null> {
+  if (!lanAvailable()) return null;
+  for (const p of pairedDevices()) {
+    try {
+      if ((await peerAudioSize(p, t.id)) === t.size) return p;
+    } catch {
+      /* not around */
+    }
+  }
+  return null;
+}
+/** Copy a track from a paired device into this device's audio store (Android: the native player's files). */
+async function wifiAudio(t: Track, peer: string, manual: boolean) {
+  const abort = new AbortController();
+  inflight.set(t.id, { done: 0, total: t.size, abort });
+  rerender();
+  const prog = (done: number, total: number) => {
+    inflight.set(t.id, { done, total, abort });
+    paintProgress(t.id);
+  };
+  if (isNative()) {
+    N().studyPartStart(t.id);
+    try {
+      await lanGetAudio(peer, t.id, t.size, (off, b) => {
+        if (N().studyPartWrite(t.id, off, u8b64(b)) < 0) throw new Error("chunks out of order");
+      }, prog, abort.signal);
+      if (!N().studyPartFinish(t.id, t.size)) throw new Error("the copy was incomplete");
+    } catch (e) {
+      N().studyPartAbort(t.id);
+      throw e;
+    }
+  } else {
+    const parts: Uint8Array[] = [];
+    await lanGetAudio(peer, t.id, t.size, (_o, b) => void parts.push(b), prog, abort.signal);
+    await set(BLOB + t.id, new Blob(parts as BlobPart[], { type: t.mime || "audio/mp4" }));
+  }
+  downloads[t.id] = { size: t.size, at: Date.now(), manual, lastPlayed: 0 };
+  saveDl();
+  dlFinished(t.id);
+  pushCatalog();
+}
 
 async function removeDownload(id: string) {
   inflight.get(id)?.abort?.abort();
@@ -685,8 +801,65 @@ async function moveBooks() {
   localStorage.setItem(SETUP_MOVE, "0");
   return `Moved ${n} item${n === 1 ? "" : "s"} from ${legacy} to ${folder} in Drive.`;
 }
+/** The vault's repository as the config or the Drive library names it (for a device that has no git yet). */
+function suggestedRepo(): { repo: string; branch: string } | null {
+  const g = vaultCfg?.git?.repo ? vaultCfg.git : lib?.vault?.repo ? lib.vault : null;
+  return g?.repo ? { repo: g.repo, branch: g.branch || "main" } : null;
+}
+/** GitHub's form for a fine-grained token, filled in as far as GitHub allows (the repository is picked there). */
+function tokenUrl(repo: string): string {
+  const owner = repo.split("/")[0];
+  const q = new URLSearchParams({
+    name: `Reader (${cleanDevice(deviceName())})`.slice(0, 40),
+    description: `Reader app on ${cleanDevice(deviceName())}: reads the notes of ${repo} and writes only Progress/${cleanDevice(deviceName())}.md and .reader/devices/.`,
+    target_name: owner,
+    expires_in: "none",
+    contents: "write",
+  });
+  return `https://github.com/settings/personal-access-tokens/new?${q}`;
+}
+async function openExternal(url: string) {
+  try {
+    if ((window as any).__TAURI_INTERNALS__) {
+      const { openUrl } = await import("@tauri-apps/plugin-opener");
+      return await openUrl(url);
+    }
+  } catch {
+    /* fall back to the WebView */
+  }
+  window.open(url, "_blank", "noopener");
+}
+/** Save the repository + token and take the first sync (the ⚙ form and the Set up card both use it). */
+async function connectVault(repo: string, branch: string, token: string) {
+  repo = repo.trim().replace(/^https:\/\/github\.com\//, "").replace(/\.git$/, "");
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !token.trim()) return toast("Enter owner/repository and a token.");
+  setVaultConf({ repo, branch: branch.trim() || "main", token: token.trim() });
+  $("#study-sheet").hidden = true;
+  statusLine = "Connecting to git and syncing notes…";
+  renderHome();
+  try {
+    statusLine = await refreshLibrary(true);
+  } catch (err: any) {
+    const m = String(err?.message || err);
+    statusLine = /401|403|404|Bad credentials|Not Found/i.test(m)
+      ? `GitHub refused the token for ${repo}: check that the token has this repository and Contents access. (${m})`
+      : m;
+  }
+  renderHome();
+}
+
 function setupCard(): string {
-  if (!vaultConf()) return "";
+  if (!vaultConf()) {
+    const g = suggestedRepo();
+    if (!g) return "";
+    return `<div class="su-card" role="region" aria-label="Connect your notes"><div class="pl-kicker">Set up</div>
+      <div class="su-step su-git"><span>📓 <b>Connect your notes</b> from <code>${esc(g.repo)}</code>. Every push then reaches this device by itself: all notes, and your progress goes back to git for Obsidian.</span>
+        <ol class="su-list">
+          <li>Make a token: <button class="open-btn ghost" data-act="git-token">Open GitHub</button><br><small>On GitHub choose <b>Only select repositories → ${esc(g.repo.split("/")[1])}</b>, check <b>Contents: Read and write</b>, then <b>Generate token</b> and copy it.</small></li>
+          <li>Paste it here: <input class="st-input" id="su-token" type="password" placeholder="github_pat_…" autocomplete="off" aria-label="GitHub token"></li>
+        </ol>
+        <button class="open-btn" data-act="git-connect">Connect</button></div></div>`;
+  }
   const steps: string[] = [];
   if (!driveConnected() || !hasReadAccess())
     steps.push(`<div class="su-step"><span>☁ <b>Connect Google Drive</b> for audio, PDFs and books${booksFolder() ? ` (${esc(booksFolder())})` : ""}.</span><button class="open-btn" data-act="connect">Connect</button></div>`);
@@ -752,10 +925,11 @@ function libraryFromVault(v: VaultData): Library {
 }
 
 async function loadCachedLibrary(): Promise<boolean> {
-  if (vaultConf()) {
+  {
+    // a vault copy from git, or one that came over Wi-Fi from a paired device
     const t0 = performance.now();
     const v = await loadVault();
-    if (v) {
+    if (v && (vaultConf() || v.commit)) {
       const t1 = performance.now();
       const l = libraryFromVault(v);
       const t2 = performance.now();
@@ -1806,35 +1980,94 @@ async function startWifiSync() {
         return f ? (f.big ? await bigText(f.sha) : f.text) : null;
       },
       progress: () => progressData(),
+      git: () => vaultConf(), // sealed per paired device; lets a device without git connect itself
+      audioSize: (id) => audioWeCanSend(id),
+      audioBytes: (id, off, len) => audioChunk(id, off, len),
       importBook: importReceived,
     },
     vaultCfg?.lan?.port || 8790,
   ).catch((e) => String(e?.message || e));
 }
-/** No internet: bring notes and progress from paired devices on the same Wi-Fi. */
-async function wifiFallback(): Promise<string | null> {
-  if (!lanAvailable() || !pairedDevices().length) return null;
+/**
+ * Same-Wi-Fi sync with every paired device that is around (on start, every 10 minutes, when the app comes back,
+ * after pairing, and when GitHub cannot be reached):
+ *   git     — a device without git takes the repository and token from one that has it (sealed with the pair key),
+ *   notes   — the newer vault copy comes over (also a first copy for a device that has none),
+ *   progress— merged both ways (each side pulls from the other).
+ */
+let wifiBusy = false;
+async function wifiSync(): Promise<string | null> {
+  if (wifiBusy || !lanAvailable() || !pairedDevices().length) return null;
+  wifiBusy = true;
   const notes: string[] = [];
-  for (const peer of pairedDevices()) {
-    try {
-      const idx = await peerVaultIndex(peer);
-      const r = await adoptVaultFrom(idx, (p) => peerVaultFile(peer, p));
-      const d = parseProgress("```json\n" + JSON.stringify(await peerProgress(peer)) + "\n```");
-      if (d && mergeProgress(d)) savePos();
-      if (r) {
-        const v = await loadVault();
-        if (v) indexLibrary(libraryFromVault(v));
-        notes.push(`${r.changed} file${r.changed === 1 ? "" : "s"} from ${peer}`);
-      } else notes.push(`progress from ${peer}`);
-    } catch {
-      /* not on this Wi-Fi now */
+  let gotGit = false;
+  let vaultChanged = false;
+  try {
+    for (const peer of pairedDevices()) {
+      try {
+        if (!vaultConf()) {
+          const g = await peerGit(peer);
+          if (g?.repo && g.token) {
+            setVaultConf({ repo: g.repo, branch: g.branch || "main", token: g.token });
+            gotGit = true;
+            notes.push(`git connected from ${peer}`);
+          }
+        }
+        const idx = await peerVaultIndex(peer);
+        if (idx?.files) {
+          const r = await adoptVaultFrom(idx, (p) => peerVaultFile(peer, p));
+          if (r) {
+            vaultChanged = true;
+            notes.push(`${r.changed} note file${r.changed === 1 ? "" : "s"} from ${peer}`);
+          }
+        }
+        const d = parseProgress("```json\n" + JSON.stringify(await peerProgress(peer)) + "\n```");
+        if (d && mergeProgress(d)) {
+          savePos();
+          notes.push(`progress from ${peer}`);
+        }
+      } catch {
+        /* that device is not on this Wi-Fi now */
+      }
+    }
+  } finally {
+    wifiBusy = false;
+  }
+  if (vaultChanged) {
+    const v = await loadVault();
+    if (v) {
+      indexLibrary(libraryFromVault(v));
+      pushCatalog();
     }
   }
-  return notes.length ? `No internet: synced over Wi-Fi (${notes.join(", ")}).` : null;
+  const msg = notes.length ? `Over Wi-Fi: ${notes.join(", ")}.` : null;
+  if (msg) {
+    statusLine = msg;
+    rerender();
+  }
+  if (gotGit)
+    void refreshLibrary(true)
+      .then((m) => (statusLine = `${msg} ${m}`))
+      .catch((e) => (statusLine = String(e?.message || e)))
+      .finally(rerender);
+  return msg;
+}
+/** No internet: bring notes and progress from paired devices on the same Wi-Fi. */
+async function wifiFallback(): Promise<string | null> {
+  const m = await wifiSync();
+  return m ? `No internet. ${m}` : null;
+}
+let wifiTimer = 0;
+function scheduleWifiSync() {
+  if (wifiTimer) return;
+  setTimeout(() => void wifiSync(), 4000);
+  wifiTimer = window.setInterval(() => void wifiSync(), 10 * 60_000);
+  document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && void wifiSync());
 }
 window.addEventListener("lan-paired", (e) => {
   toast(`Paired with ${(e as CustomEvent).detail?.device}.`);
   if (settingsOpen()) openSheet();
+  void wifiSync();
 });
 window.addEventListener("reader-lan-get", (e) => {
   const { id, from, title } = (e as CustomEvent).detail;
@@ -2402,7 +2635,7 @@ function openSheet() {
     <label class="st-check"><input type="checkbox" data-set="autoDownload" ${cfg.autoDownload ? "checked" : ""}> Download automatically</label>
     <label class="st-check"><input type="checkbox" data-set="wifiOnly" ${cfg.wifiOnly ? "checked" : ""}> Only on Wi-Fi</label>
     <label class="st-label">Notes from git (vault repository)</label>
-    <input class="st-input" id="vault-repo" placeholder="owner/repository" value="${esc(vaultConf()?.repo || "")}" autocomplete="off" spellcheck="false">
+    <input class="st-input" id="vault-repo" placeholder="owner/repository" value="${esc(vaultConf()?.repo || suggestedRepo()?.repo || "")}" autocomplete="off" spellcheck="false">
     <input class="st-input" id="vault-branch" placeholder="branch" value="${esc(vaultConf()?.branch || "main")}" autocomplete="off" spellcheck="false">
     <input class="st-input" id="vault-token" type="password" placeholder="${vaultConf() ? "token saved — paste a new one to replace" : "GitHub token (Contents: read-only)"}" autocomplete="off">
     <div class="st-actions">
@@ -2580,6 +2813,7 @@ async function onClick(e: MouseEvent) {
     if (!/^[\w.-]+:\d+$/.test(addr) || !/^\d{6}$/.test(pin)) return toast("Enter the address (host:port) and the 6-digit code.");
     try {
       toast(`Paired with ${await lanPair(addr, pin)}.`);
+      void wifiSync();
     } catch (err: any) {
       toast(err?.message || String(err));
     }
@@ -2604,20 +2838,20 @@ async function onClick(e: MouseEvent) {
     return renderHome();
   }
   if (d.act === "vault-save") {
-    const repo = ($("#vault-repo") as unknown as HTMLInputElement).value.trim().replace(/^https:\/\/github\.com\//, "").replace(/\.git$/, "");
-    const branch = ($("#vault-branch") as unknown as HTMLInputElement).value.trim() || "main";
+    const repo = ($("#vault-repo") as unknown as HTMLInputElement).value;
+    const branch = ($("#vault-branch") as unknown as HTMLInputElement).value;
     const token = ($("#vault-token") as unknown as HTMLInputElement).value.trim() || vaultConf()?.token || "";
-    if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !token) return toast("Enter owner/repository and a token.");
-    setVaultConf({ repo, branch, token });
-    $("#study-sheet").hidden = true;
-    statusLine = "Syncing notes from git…";
-    renderHome();
-    try {
-      statusLine = await refreshLibrary(true);
-    } catch (err: any) {
-      statusLine = err?.message || String(err);
-    }
-    return renderHome();
+    return connectVault(repo, branch, token);
+  }
+  if (d.act === "git-token") {
+    const g = suggestedRepo();
+    if (g) void openExternal(tokenUrl(g.repo));
+    return;
+  }
+  if (d.act === "git-connect") {
+    const g = suggestedRepo();
+    if (g) return connectVault(g.repo, g.branch, ($("#su-token") as unknown as HTMLInputElement).value);
+    return;
   }
   if (d.act === "vault-forget") {
     await forgetVault();
@@ -2849,7 +3083,7 @@ export function initStudy() {
 
   // Android: the native player may already be playing (e.g. started from the car)
   void loadCachedLibrary().then(async () => {
-    void startWifiSync();
+    void startWifiSync().then(scheduleWifiSync);
     mergeNativePositions();
     await reconcileDownloads();
     pushCatalog();

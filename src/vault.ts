@@ -16,6 +16,7 @@ export interface VaultConf {
 }
 export interface VaultConfig {
   version: number;
+  git?: { repo?: string; branch?: string }; // the vault's own repository, offered to devices without git
   areas: { id: string; title: string; folder: string; home?: string; chapterTable?: string }[];
   skip: string[];
   text: string[];
@@ -292,6 +293,11 @@ export function shouldAdopt(
   return Object.keys(other.files).length >= Object.keys(mine.files).length / 2;
 }
 
+/** Whether a device with no copy may start from this one: it names a repository and is a real vault copy. */
+export function canStartFrom(other: { repo: string; branch: string; commit: string; files: Record<string, unknown> }): boolean {
+  return !!other.repo && !!other.branch && !!other.commit && CONFIG_PATHS.some((p) => p in other.files) && Object.keys(other.files).length >= 20;
+}
+
 /**
  * Same-Wi-Fi sync (phase E): bring this device's copy up to another device's newer copy of the same repository
  * and branch, without GitHub. `fetchText(path)` reads one file from the other device. Large pages are kept apart
@@ -301,8 +307,10 @@ export async function adoptVaultFrom(
   other: { repo: string; branch: string; commit: string; synced: number; files: Record<string, string> },
   fetchText: (path: string) => Promise<string>,
 ): Promise<{ changed: number; removed: number } | null> {
-  const mine = await loadVault();
-  if (!mine || !shouldAdopt(mine, other)) return null;
+  // a device with no copy yet (no GitHub) may start from a paired device's copy, behind the same guard rails
+  const mine = (await loadVault()) || { repo: other.repo, branch: other.branch, commit: "", synced: 0, files: {} };
+  const fresh = !mine.commit;
+  if (fresh ? !canStartFrom(other) : !shouldAdopt(mine, other)) return null;
   const files: VaultData["files"] = {};
   let changed = 0;
   for (const [path, sha] of Object.entries(other.files)) {

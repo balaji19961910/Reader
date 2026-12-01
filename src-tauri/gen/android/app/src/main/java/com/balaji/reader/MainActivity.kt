@@ -325,6 +325,24 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun studyFiles(): String = StudyStore.files(this@MainActivity).toString()
 
+    // audio copies over Wi-Fi (chunks are base64 across the bridge, 4 MB at a time)
+    @JavascriptInterface
+    fun studyPartStart(id: String) = StudyStore.partStart(this@MainActivity, id)
+
+    @JavascriptInterface
+    fun studyPartWrite(id: String, offset: Double, b64: String): Double =
+      StudyStore.partWrite(this@MainActivity, id, offset.toLong(), android.util.Base64.decode(b64, android.util.Base64.NO_WRAP)).toDouble()
+
+    @JavascriptInterface
+    fun studyPartFinish(id: String, size: Double): Boolean = StudyStore.partFinish(this@MainActivity, id, size.toLong())
+
+    @JavascriptInterface
+    fun studyPartAbort(id: String) = StudyStore.partAbort(this@MainActivity, id)
+
+    @JavascriptInterface
+    fun studyReadChunk(id: String, offset: Double, len: Double): String =
+      StudyStore.readChunk(this@MainActivity, id, offset.toLong(), len.toInt())?.let { android.util.Base64.encodeToString(it, android.util.Base64.NO_WRAP) } ?: ""
+
     @JavascriptInterface
     fun studyOnWifi(): Boolean = StudyStore.onWifi(this@MainActivity)
 

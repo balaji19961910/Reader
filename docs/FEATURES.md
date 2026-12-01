@@ -238,8 +238,10 @@ reading positions, bookmarks, highlights, review schedules and settings stay on 
   a set (`setOf` in `src/audioVariants.ts`): it downloads and is removed as one, the Parts list and the full player run
   through every file (times add up), the next file starts when one ends, next/previous part cross files, and voice or
   version switches land in the file of the same subtopic. `build_library.py` sets `sid` from the file name
-  (`12 pol1-07 … - spoken.m4b`) and calls the kind "… (per subtopic)". Limit: on Android with the screen off the next
-  file starts when the app wakes; a native queue in StudyService would make it gapless.
+  (`12 pol1-07 … - spoken.m4b`) and calls the kind "… (per subtopic)". On Android the set plays as one native
+  queue: StudyService queues the file and the next files of its set that are on the phone, so ExoPlayer goes on
+  with no gap, also with the screen off and in the car; a file not yet downloaded ends the queue, and the app
+  downloads it and goes on.
 
 ## New structure: five sections and one Settings (1 Dec 2026)
 

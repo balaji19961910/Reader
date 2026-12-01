@@ -1183,6 +1183,18 @@ function trackLabel(t: Track): string {
 function trackSubtitle(c: Chapter, t: Track): string {
   return `${c.title} · ${t.voice} · ${trackLabel(t)}`;
 }
+/** What the Android player keeps about a track. `set`: a per-subtopic file's set, in subtopic order. */
+function nativeMeta(c: Chapter, t: Track) {
+  return {
+    id: t.id,
+    title: c.title,
+    subtitle: trackSubtitle(c, t),
+    subject: c.subject,
+    marks: t.marks,
+    duration: t.duration,
+    set: t.sid ? setOf(c.tracks, t).map((x) => x.id) : undefined,
+  };
+}
 
 async function play(t: Track, c: Chapter, start?: number) {
   window.dispatchEvent(new CustomEvent("study-play")); // main.ts stops book audio / TTS
@@ -1202,18 +1214,9 @@ async function play(t: Track, c: Chapter, start?: number) {
   saveDl();
   now = { track: t, chapter: c, pos: from, dur: t.duration, playing: true };
   if (isNative()) {
-    N().studyPlay(
-      JSON.stringify({
-        id: t.id,
-        title: c.title,
-        subtitle: trackSubtitle(c, t),
-        subject: c.subject,
-        marks: t.marks,
-        duration: t.duration,
-        start: from,
-        rate: cfg.rate,
-      }),
-    );
+    // a per-subtopic file goes with its set, so the native player queues the next subtopics' files (gapless)
+    const setMeta = t.sid ? setOf(c.tracks, t).filter((x) => x.id !== t.id).map((x) => nativeMeta(c, x)) : undefined;
+    N().studyPlay(JSON.stringify({ ...nativeMeta(c, t), start: from, rate: cfg.rate, setMeta }));
   } else {
     const blob = await get<Blob>(BLOB + t.id);
     if (!blob) throw new Error("file missing");
@@ -1380,14 +1383,7 @@ function pushCatalog() {
       subject: c.subject,
       tracks: c.tracks
         .filter((t) => downloads[t.id])
-        .map((t) => ({
-          id: t.id,
-          title: c.title,
-          subtitle: trackSubtitle(c, t),
-          subject: c.subject,
-          marks: t.marks,
-          duration: t.duration,
-        })),
+        .map((t) => nativeMeta(c, t)),
     }))
     .filter((c) => c.tracks.length);
   try {

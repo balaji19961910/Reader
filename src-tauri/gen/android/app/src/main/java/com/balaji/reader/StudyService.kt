@@ -22,7 +22,8 @@ import org.json.JSONObject
  * Plays Study audio natively (ExoPlayer) and serves the browse tree that
  * Android Auto shows:  Continue · <subject> → <chapter> → <voice/edition>.
  * Only tracks that are on the phone are listed (no streaming in the car).
- * Each subtopic is its own queue item, so the car shows "Ch 2 · 6 — …" as the title.
+ * Each subtopic is its own queue item, so the car shows "Ch 2 · 6 — …" as the title. A per-subtopic file
+ * (one file per subtopic) is queued with the next files of its set, so they play as one gapless queue.
  *
  * Media ids:  root · continue · subj:<name> · ch:<key> · tr:<trackId>[@<sec>] · tr:<trackId>#<part>
  */
@@ -45,6 +46,7 @@ class StudyService : MediaLibraryService() {
     player.setPlaybackSpeed(StudyStore.rate(this))
     player.addListener(object : Player.Listener {
       override fun onIsPlayingChanged(isPlaying: Boolean) = savePosition()
+      override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = onTrackChanged()
       override fun onPlaybackStateChanged(state: Int) {
         if (state == Player.STATE_ENDED) savePosition(ended = true)
       }
@@ -74,8 +76,22 @@ class StudyService : MediaLibraryService() {
     val id = currentTrackId() ?: return
     val meta = StudyStore.meta(this, id) ?: return
     val dur = meta.optDouble("duration", 0.0)
-    val pos = if (ended) dur else StudyStore.partStart(meta, player.currentMediaItemIndex) + player.currentPosition / 1000.0
+    val pos = if (ended) dur else StudyStore.partStart(meta, StudyStore.partOf(player.currentMediaItem?.mediaId)) + player.currentPosition / 1000.0
     StudyStore.savePosition(this, id, pos, dur)
+  }
+
+  // the queue moved on to the next subtopic's file: the one before was heard to its end
+  private var playingTrack: String? = null
+  private fun onTrackChanged() {
+    val id = currentTrackId()
+    val before = playingTrack
+    if (before != null && id != null && before != id) {
+      val m = StudyStore.meta(this, before)
+      val d = m?.optDouble("duration", 0.0) ?: 0.0
+      if (d > 0 && StudyStore.queueFrom(this, before).any { it.optString("id") == id }) StudyStore.savePosition(this, before, d, d)
+    }
+    playingTrack = id
+    savePosition()
   }
 
   override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = session
@@ -149,7 +165,11 @@ class StudyService : MediaLibraryService() {
     if (!StudyStore.hasAudio(this, id)) return null
     val sec = body.substringAfter('@', "").toDoubleOrNull() ?: StudyStore.resumeAt(this, id)
     val (index, offset) = StudyStore.locate(meta, sec)
-    return MediaSession.MediaItemsWithStartPosition(StudyStore.items(this, meta), index, offset)
+    // per-subtopic files: this file and the next ones on the phone in one queue, so ExoPlayer goes from one
+    // subtopic to the next with no gap (and with the screen off)
+    val items = StudyStore.queueFrom(this, id).flatMap { StudyStore.items(this, it) }
+    playingTrack = null
+    return MediaSession.MediaItemsWithStartPosition(items, index, offset)
   }
 
   private inner class Callback : MediaLibrarySession.Callback {

@@ -250,4 +250,27 @@ object StudyStore {
   }
 
   fun hasAudio(ctx: Context, id: String) = audioFile(ctx, safe(id)).exists()
+
+  // ---- per-subtopic files: one playlist -----------------------------------------------
+  /** The part number inside its own track, from a queue item's media id ("tr:<id>#<part>"). */
+  fun partOf(mediaId: String?): Int = mediaId?.substringAfter('#', "")?.toIntOrNull() ?: 0
+
+  /**
+   * The tracks to queue when [id] starts: [id], then the next files of its per-subtopic set while they are on the
+   * phone (a missing file ends the queue; the web layer downloads it and goes on). A track with no set: just [id].
+   */
+  fun queueFrom(ctx: Context, id: String): List<JSONObject> {
+    val meta = meta(ctx, id) ?: return emptyList()
+    val set = meta.optJSONArray("set") ?: return listOf(meta)
+    val ids = (0 until set.length()).map { set.getString(it) }
+    val from = ids.indexOf(id)
+    if (from < 0) return listOf(meta)
+    val out = mutableListOf(meta)
+    for (k in from + 1 until ids.size) {
+      val m = meta(ctx, ids[k]) ?: break
+      if (!hasAudio(ctx, ids[k])) break
+      out.add(m)
+    }
+    return out
+  }
 }

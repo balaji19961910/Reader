@@ -118,7 +118,7 @@ Two stores, one direction each:
 | Voices and versions | `src/audioVariants.ts` | Kind, voice and version of a chapter's tracks; the per-chapter pick (`study:chosen`); moving to another track at the same part (subtopic id, then title, then share of the track) |
 | Same-Wi-Fi sync | `src/lan.ts`, `src-tauri/src/lan.rs`, `LanServer.kt` | Pairing, signed requests, chunked book copy, offline vault and progress from paired devices ([SYNC-DESIGN.md](SYNC-DESIGN.md) §7) |
 | Tracker import | `whatnext/tools/learntrack-import/import.mjs` | One-way copy of the study-tracker materials into the vault: Reading Plan note, Holidays note, study pages with their pictures inside them |
-| Native audio | `StudyStore.kt`, `StudyService.kt`, `MainActivity.kt` | Downloads with a Bearer token; Media3 ExoPlayer in a `MediaLibraryService`; Android Auto browse tree; positions in SharedPreferences |
+| Native audio | `StudyStore.kt`, `StudyService.kt`, `MainActivity.kt` | Downloads with a Bearer token; Media3 ExoPlayer in a `MediaLibraryService`; Android Auto browse tree; positions in SharedPreferences. A per-subtopic file carries `set` (its set's track ids); `StudyStore.queueFrom` queues it with the next files on the phone, one item per part, and positions and seeks use the part number in the media id (`tr:<id>#<part>`), not the queue index |
 
 ## 5. Data model
 

@@ -119,7 +119,7 @@ class MainActivity : TauriActivity() {
     if (!mid.startsWith("tr:")) return null
     val id = mid.removePrefix("tr:").substringBefore('#')
     val meta = StudyStore.meta(this, id) ?: return null
-    val pos = StudyStore.partStart(meta, c.currentMediaItemIndex) + c.currentPosition / 1000.0
+    val pos = StudyStore.partStart(meta, StudyStore.partOf(mid)) + c.currentPosition / 1000.0
     return JSONObject()
       .put("id", id).put("pos", pos).put("dur", meta.optDouble("duration", 0.0))
       .put("playing", c.isPlaying).put("rate", c.playbackParameters.speed.toDouble())
@@ -360,6 +360,11 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun studyPlay(json: String) {
       val meta = runCatching { JSONObject(json) }.getOrNull() ?: return
+      // a per-subtopic file comes with "set" (its set's track ids, in subtopic order) and "setMeta" (each file's info)
+      meta.optJSONArray("setMeta")?.let { list ->
+        for (k in 0 until list.length()) StudyStore.saveMeta(this@MainActivity, list.getJSONObject(k))
+        meta.remove("setMeta")
+      }
       StudyStore.saveMeta(this@MainActivity, meta)
       val rate = meta.optDouble("rate", 1.0).toFloat()
       StudyStore.saveRate(this@MainActivity, rate)
@@ -378,10 +383,12 @@ class MainActivity : TauriActivity() {
       withController { c ->
         val id = c.currentMediaItem?.mediaId?.removePrefix("tr:")?.substringBefore('#') ?: return@withController
         val meta = StudyStore.meta(this@MainActivity, id) ?: return@withController
-        val global = StudyStore.partStart(meta, c.currentMediaItemIndex) + c.currentPosition / 1000.0
+        val part = StudyStore.partOf(c.currentMediaItem?.mediaId)
+        val global = StudyStore.partStart(meta, part) + c.currentPosition / 1000.0
+        val first = c.currentMediaItemIndex - part // this file's first item in the queue (a set queues several files)
         val seekTo = { sec: Double ->
-          val (i, off) = StudyStore.locate(meta, sec.coerceAtLeast(0.0))
-          c.seekTo(i, off)
+          val (i, off) = StudyStore.locate(meta, sec.coerceAtLeast(0.0).coerceAtMost(meta.optDouble("duration", 0.0).takeIf { it > 0 } ?: Double.MAX_VALUE))
+          c.seekTo(first + i, off)
         }
         when (cmd) {
           "toggle" -> if (c.isPlaying) c.pause() else c.play()

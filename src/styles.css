@@ -2043,3 +2043,6 @@ body[data-theme="dark"] #study-root[data-notescheme="auto"], body[data-theme="bl
 .su-list .st-input { margin-top: 6px; width: 100%; box-sizing: border-box; }
 .su-git > .open-btn { align-self: flex-start; }
 .su-git > span { flex: 0 0 auto; }
+.su-easy { font-size: 14px; line-height: 1.45; padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.su-easy .open-btn { margin-top: 6px; }
+.su-or { font-size: 13px; opacity: 0.7; }

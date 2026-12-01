@@ -214,3 +214,17 @@ reading positions, bookmarks, highlights, review schedules and settings stay on 
   and the notification player work as before.
 - Tested: two Node devices running `src/lan.ts` (token arrives, never in clear on the wire; 401 when unpaired or
   forged); a 97 MB track Node → emulator and back, byte-identical; `cargo test` finds a track in a fake Drive folder.
+
+## Settings shared through Drive's hidden app folder (1 Dec 2026)
+
+- `reader-shared.json` in Reader's **appDataFolder** (scope `drive.appdata`): not shown in Drive and not readable by
+  other apps; every Reader client (Mac, Android debug/release, web) is in one Google Cloud project, so all devices
+  share it. Sections: **git** (repository, branch, token), **runner** (Mac runner address + token), **listen**
+  (preferred voice, speed), **picks** (each chapter's voice and version), **look** (note fonts, colour scheme).
+  Device name, local folders, storage limits, text size and pairing keys stay on each device.
+- Rules (`src/sharedSettings.ts`, tested in `scripts/test-shared-settings.mts`): newest change wins per section; a
+  device that never synced a section takes Drive's value; an empty value (forgotten repository) never spreads.
+- Runs on start, every 10 minutes, when the app comes back, after connecting Drive or git and after saving the runner.
+  Devices signed in before 1 Dec need **Reconnect Drive** once (the Set up card asks).
+- Together with Wi-Fi sync: the token reaches a new device through Drive anywhere with internet, and through Wi-Fi at
+  home without internet.

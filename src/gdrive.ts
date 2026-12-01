@@ -17,7 +17,10 @@ import { platform } from "./desktop";
 // audio that Drive for desktop uploaded (files this app did not create).
 const SCOPE_FILE = "https://www.googleapis.com/auth/drive.file";
 const SCOPE_READ = "https://www.googleapis.com/auth/drive.readonly";
-const SCOPE = `${SCOPE_FILE} ${SCOPE_READ}`;
+// drive.appdata → Reader's hidden app folder (not shown in Drive, not readable by other apps): settings shared by
+// this user's devices, such as the vault repository and its GitHub token. All Reader clients are one Google project.
+const SCOPE_APPDATA = "https://www.googleapis.com/auth/drive.appdata";
+const SCOPE = `${SCOPE_FILE} ${SCOPE_READ} ${SCOPE_APPDATA}`;
 const API = "https://www.googleapis.com/drive/v3";
 const UPLOAD = "https://www.googleapis.com/upload/drive/v3";
 const AUTH_BASE = "https://accounts.google.com/o/oauth2/v2/auth";
@@ -473,6 +476,35 @@ export const googleDrive: SyncProvider = {
 // True when the last sign-in granted drive.readonly (older sign-ins only had drive.file).
 export function hasReadAccess(): boolean {
   return (localStorage.getItem(GRANTED) || "").includes(SCOPE_READ);
+}
+
+// True when the last sign-in granted Reader's hidden app folder (sign-ins before 1 Dec 2026 did not).
+export function hasAppDataAccess(): boolean {
+  return (localStorage.getItem(GRANTED) || "").includes(SCOPE_APPDATA);
+}
+
+/** A small text file in Reader's hidden app folder, or null when there is none. */
+export async function appDataRead(name: string): Promise<string | null> {
+  const q = encodeURIComponent(`name='${esc(name)}' and trashed=false`);
+  const r = await authFetch(`${API}/files?spaces=appDataFolder&q=${q}&fields=files(id,modifiedTime)&orderBy=modifiedTime desc&pageSize=1`);
+  const id = (await r.json()).files?.[0]?.id;
+  if (!id) return null;
+  return (await authFetch(`${API}/files/${id}?alt=media`)).text();
+}
+/** Create or replace a small text file in Reader's hidden app folder. */
+export async function appDataWrite(name: string, text: string): Promise<void> {
+  const q = encodeURIComponent(`name='${esc(name)}' and trashed=false`);
+  const r = await authFetch(`${API}/files?spaces=appDataFolder&q=${q}&fields=files(id)&pageSize=1`);
+  let id = (await r.json()).files?.[0]?.id as string | undefined;
+  if (!id) {
+    const cr = await authFetch(`${API}/files?fields=id`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, parents: ["appDataFolder"] }),
+    });
+    id = (await cr.json()).id;
+  }
+  await authFetch(`${UPLOAD}/files/${id}?uploadType=media`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: text });
 }
 
 export function driveConnected(): boolean {

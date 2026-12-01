@@ -28,6 +28,7 @@ import { applyState, collectState } from "./sync";
 import { buildInventory, inventoryFingerprint, parseInventory, renderInventory, setInventories, type Inventory } from "./devices";
 import { getBook as dbGetBook, listBooks } from "./db";
 import { localItems, readAll as readFolderBook } from "./localSources";
+import { mergeShared, type SharedFile } from "./sharedSettings";
 import { alternatives, choiceOf, choose, mapPosition, typeOf, variantLabel, variantOf, type Choice } from "./audioVariants";
 /** Books in the app plus books in this device's folders (not yet opened), for the device's file list. */
 async function allLocalBooks() {
@@ -54,6 +55,9 @@ import {
   hasReadAccess,
   driveFolderCount,
   driveMoveAllChildren,
+  hasAppDataAccess,
+  appDataRead,
+  appDataWrite,
 } from "./gdrive";
 
 // ---- library types (as written by build_library.py) ----------------------
@@ -829,6 +833,68 @@ async function openExternal(url: string) {
   }
   window.open(url, "_blank", "noopener");
 }
+// ---- settings shared by this user's devices through Drive's hidden app folder --------------------------------
+// reader-shared.json in Reader's appDataFolder (not shown in Drive, not readable by other apps). Per section the
+// newest change wins. A device that has never synced a section takes Drive's value instead of pushing its defaults,
+// and an empty value (a forgotten repository) never spreads. Device name, local folders, storage limits, text
+// size and pairing keys stay on each device.
+const SHARED_FILE = "reader-shared.json";
+const SECTIONS: Record<string, { get: () => unknown; set: (d: any) => void }> = {
+  git: { get: () => vaultConf(), set: (d) => d?.repo && d?.token && setVaultConf({ repo: d.repo, branch: d.branch || "main", token: d.token }) },
+  runner: { get: () => remoteConf(), set: (d) => d?.url && d?.token && localStorage.setItem("practice:remote", JSON.stringify({ url: d.url, token: d.token })) },
+  listen: {
+    get: () => ({ voice: cfg.voice, rate: cfg.rate }),
+    set: (d) => {
+      if (typeof d?.voice === "string") cfg.voice = d.voice;
+      if (typeof d?.rate === "number") cfg.rate = d.rate;
+      saveCfg();
+    },
+  },
+  picks: { get: () => (Object.keys(chosen).length ? chosen : null), set: (d) => d && typeof d === "object" && ((chosen = { ...d }), saveChosen()) },
+  look: {
+    get: () => {
+      const l = noteLook();
+      return { font: l.font, code: l.code, scheme: l.scheme };
+    },
+    set: (d) => d && setNoteLook({ font: d.font, code: d.code, scheme: d.scheme }),
+  },
+};
+const jsonOf = (k: string) => {
+  try {
+    return JSON.parse(localStorage.getItem(k) || "{}");
+  } catch {
+    return {};
+  }
+};
+let sharedBusy = false;
+async function syncShared(): Promise<string | null> {
+  if (sharedBusy || !driveConnected() || !hasAppDataAccess()) return null;
+  sharedBusy = true;
+  try {
+    const remote = JSON.parse((await appDataRead(SHARED_FILE)) || "null") as SharedFile | null;
+    const local = Object.fromEntries(Object.entries(SECTIONS).map(([k, sec]) => [k, sec.get() ?? null]));
+    const me = cleanDevice(deviceName());
+    const r = mergeShared(remote, local, jsonOf("shared:fp"), jsonOf("shared:at"), Date.now(), me);
+    const applied = Object.keys(r.apply);
+    for (const k of applied) SECTIONS[k].set(r.apply[k]);
+    localStorage.setItem("shared:fp", JSON.stringify(r.fp));
+    localStorage.setItem("shared:at", JSON.stringify(r.at));
+    if (r.push) await appDataWrite(SHARED_FILE, JSON.stringify(r.file));
+    if (!applied.length) return null;
+    const names: Record<string, string> = { git: "git", runner: "Mac runner", listen: "voice and speed", picks: "chapter voices", look: "note look" };
+    const msg = `From your other devices: ${applied.map((a) => names[a] || a).join(", ")}.`;
+    if (applied.includes("git")) void refreshLibrary(true).then((m) => (statusLine = `${msg} ${m}`)).catch(() => {}).finally(rerender);
+    if (applied.includes("look")) applyNoteLook();
+    statusLine = msg;
+    rerender();
+    return msg;
+  } catch {
+    return null; // offline or Drive not reachable: try again later
+  } finally {
+    sharedBusy = false;
+  }
+}
+
 /** Save the repository + token and take the first sync (the ⚙ form and the Set up card both use it). */
 async function connectVault(repo: string, branch: string, token: string) {
   repo = repo.trim().replace(/^https:\/\/github\.com\//, "").replace(/\.git$/, "");
@@ -839,6 +905,7 @@ async function connectVault(repo: string, branch: string, token: string) {
   renderHome();
   try {
     statusLine = await refreshLibrary(true);
+    void syncShared(); // tell the other devices
   } catch (err: any) {
     const m = String(err?.message || err);
     statusLine = /401|403|404|Bad credentials|Not Found/i.test(m)
@@ -854,6 +921,13 @@ function setupCard(): string {
     if (!g) return "";
     return `<div class="su-card" role="region" aria-label="Connect your notes"><div class="pl-kicker">Set up</div>
       <div class="su-step su-git"><span>📓 <b>Connect your notes</b> from <code>${esc(g.repo)}</code>. Every push then reaches this device by itself: all notes, and your progress goes back to git for Obsidian.</span>
+        ${
+          driveConnected() && !hasAppDataAccess()
+            ? `<div class="su-easy"><b>Easiest:</b> if git is set up on another device (your Mac), reconnect Drive once and it arrives by itself. <button class="open-btn" data-act="connect">Reconnect Drive</button></div><div class="su-or">or make a token here:</div>`
+            : driveConnected() && hasAppDataAccess()
+              ? `<div class="su-easy">Git from your other devices arrives through Drive by itself once one of them has it. Or make a token here:</div>`
+              : ""
+        }
         <ol class="su-list">
           <li>Make a token: <button class="open-btn ghost" data-act="git-token">Open GitHub</button><br><small>On GitHub choose <b>Only select repositories → ${esc(g.repo.split("/")[1])}</b>, check <b>Contents: Read and write</b>, then <b>Generate token</b> and copy it.</small></li>
           <li>Paste it here: <input class="st-input" id="su-token" type="password" placeholder="github_pat_…" autocomplete="off" aria-label="GitHub token"></li>
@@ -861,6 +935,8 @@ function setupCard(): string {
         <button class="open-btn" data-act="git-connect">Connect</button></div></div>`;
   }
   const steps: string[] = [];
+  if (driveConnected() && hasReadAccess() && !hasAppDataAccess())
+    steps.push(`<div class="su-step"><span>🔄 <b>Reconnect Google Drive once</b> so your devices share git and settings through Reader's hidden app folder in Drive.</span><button class="open-btn" data-act="connect">Reconnect</button></div>`);
   if (!driveConnected() || !hasReadAccess())
     steps.push(`<div class="su-step"><span>☁ <b>Connect Google Drive</b> for audio, PDFs and books${booksFolder() ? ` (${esc(booksFolder())})` : ""}.</span><button class="open-btn" data-act="connect">Connect</button></div>`);
   if (localStorage.getItem(SETUP_MOVE) === "1")
@@ -2060,9 +2136,9 @@ async function wifiFallback(): Promise<string | null> {
 let wifiTimer = 0;
 function scheduleWifiSync() {
   if (wifiTimer) return;
-  setTimeout(() => void wifiSync(), 4000);
-  wifiTimer = window.setInterval(() => void wifiSync(), 10 * 60_000);
-  document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && void wifiSync());
+  setTimeout(() => (void syncShared(), void wifiSync()), 4000);
+  wifiTimer = window.setInterval(() => (void syncShared(), void wifiSync()), 10 * 60_000);
+  document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && (void syncShared(), void wifiSync()));
 }
 window.addEventListener("lan-paired", (e) => {
   toast(`Paired with ${(e as CustomEvent).detail?.device}.`);
@@ -2678,6 +2754,7 @@ function openSheet() {
 async function connect() {
   try {
     await driveConnect();
+    void syncShared();
     statusLine = await refreshLibrary(true);
     await applySources();
   } catch (e: any) {
@@ -2761,6 +2838,7 @@ async function onClick(e: MouseEvent) {
     const token = ($("#runner-token") as unknown as HTMLInputElement).value.trim() || remoteConf()?.token || "";
     if (!/^https?:\/\/[^\s/]+(:\d+)?\/?$/.test(url) || !token) return toast("Enter the runner address (http://<Mac>:8778) and its token.");
     localStorage.setItem("practice:remote", JSON.stringify({ url, token }));
+    void syncShared();
     const info = await remoteInfo({ url, token });
     toast(info.ok ? `Mac runner OK: ${(info.langs || []).join(", ")}` : info.message || "Not reachable");
     return openSheet();

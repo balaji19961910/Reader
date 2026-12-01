@@ -2,6 +2,8 @@ import { makeBook } from "./foliate-js/view.js"; // also registers <foliate-view
 import { KIND_ICON, devicesWith, elsewhere, onInventories } from "./devices";
 import { setBookImporter } from "./lan";
 import { undoable } from "./undo";
+import { addShelf, downloadShelfItem, isConfigShelf, onShelfChange, removeShelf, rescanShelf, shelfFolders, shelfItems } from "./driveShelf";
+import { driveConnected as shelfDriveOn } from "./gdrive";
 import { addFolder, foldersAvailable, labelOf, localItems, localSources, onLocalChange, readAll, removeFolder, rescan } from "./localSources";
 import { Overlayer } from "./foliate-js/overlayer.js";
 import { unzipSync, zipSync, strFromU8, strToU8 } from "fflate";
@@ -2821,7 +2823,7 @@ function locationLine(b: { id: string; evicted?: boolean }): string {
 function renderElsewhere(localIds: Set<string>) {
   bookGrid.querySelectorAll(".elsewhere-head, .book-card.remote").forEach((n) => n.remove());
   if (currentFolder) return;
-  const list = elsewhere(new Set([...localIds, ...localItems().map((x) => x.id)]));
+  const list = elsewhere(new Set([...localIds, ...localItems().map((x) => x.id), ...shelfItems().map((x) => x.id)]));
   if (!list.length) return;
   const head = document.createElement("div");
   head.className = "elsewhere-head";
@@ -2906,6 +2908,90 @@ function renderFolders(localIds: Set<string>) {
     firstRemote ? bookGrid.insertBefore(card, firstRemote) : bookGrid.appendChild(card);
   }
 }
+/** Drive libraries (driveShelf.ts): a bar with each Drive folder, and a card for every book there not yet opened. */
+let shelfOpening = "";
+function renderShelf(localIds: Set<string>) {
+  bookGrid.querySelectorAll(".ds-bar, .book-card.shelf, .ds-head").forEach((n) => n.remove());
+  if (currentFolder) return;
+  const folders = shelfFolders();
+  const bar = document.createElement("div");
+  bar.className = "lf-bar ds-bar";
+  const count = (f: string) => shelfItems().filter((i) => i.folder === f).length;
+  bar.innerHTML =
+    folders
+      .map((f) => `<span class="lf-chip" title="Google Drive → My Drive/${escapeHtml(f.folder)}">☁ ${escapeHtml(f.folder)} <small>${count(f.folder)}</small>${isConfigShelf(f.folder) ? "" : `<button class="lf-x" data-ds-rm="${escapeHtml(f.folder)}" title="Stop showing this Drive folder (the books stay in Drive)" aria-label="Remove library ${escapeHtml(f.folder)}">✕</button>`}</span>`)
+      .join("") +
+    (folders.length ? `<button class="open-btn ghost lf-btn" data-ds="rescan" title="List the Drive folders again">↻</button>` : "") +
+    `<form class="ds-add" data-ds-form hidden><input class="ds-input" name="folder" placeholder="Folder in My Drive, e.g. Books/Novels" autocomplete="off" spellcheck="false" aria-label="Drive folder"><button class="open-btn lf-btn" type="submit">Add</button></form>` +
+    `<button class="open-btn ghost lf-btn" data-ds="add" title="Show the books of a Google Drive folder here">＋ Drive folder</button>`;
+  bar.addEventListener("click", async (e) => {
+    const t = (e.target as HTMLElement).closest<HTMLElement>("[data-ds],[data-ds-rm]");
+    if (!t) return;
+    try {
+      if (t.dataset.dsRm) removeShelf(t.dataset.dsRm);
+      else if (t.dataset.ds === "add") {
+        if (!shelfDriveOn()) return showToast("Connect Google Drive first (Settings → Sync).");
+        const f = bar.querySelector<HTMLFormElement>("[data-ds-form]")!;
+        f.hidden = !f.hidden;
+        if (!f.hidden) f.querySelector("input")!.focus();
+      } else {
+        showToast("Listing your Drive libraries…");
+        showToast((await rescanShelf(true)) || "Connect Google Drive to list your Drive libraries.");
+      }
+    } catch (err: any) {
+      showToast(err?.message || String(err));
+    }
+  });
+  bar.querySelector<HTMLFormElement>("[data-ds-form]")!.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const input = (e.currentTarget as HTMLFormElement).querySelector("input")!;
+    showToast("Looking in Drive…");
+    try {
+      showToast(await addShelf(input.value));
+    } catch (err: any) {
+      showToast(err?.message || String(err));
+    }
+  });
+  const lfBar = bookGrid.querySelector(".lf-bar:not(.ds-bar)");
+  lfBar ? lfBar.after(bar) : bookGrid.prepend(bar);
+  void rescanShelf().catch(() => {}); // at most every 10 minutes
+  const extra = shelfItems().filter((i) => !localIds.has(i.id) && !localItems().some((l) => l.id === i.id));
+  if (!extra.length) return;
+  const head = document.createElement("div");
+  head.className = "elsewhere-head ds-head";
+  head.innerHTML = `<b>In Google Drive</b> <span>${extra.length} book${extra.length === 1 ? "" : "s"} not opened on this device yet. Tap one to download it.</span>`;
+  const firstRemote = bookGrid.querySelector(".elsewhere-head:not(.ds-head)");
+  firstRemote ? bookGrid.insertBefore(head, firstRemote) : bookGrid.appendChild(head);
+  for (const it of extra) {
+    const card = document.createElement("div");
+    card.className = "book-card shelf";
+    const sub = it.rel.includes("/") ? `${it.folder}/${it.rel.split("/").slice(0, -1).join("/")}` : it.folder;
+    card.innerHTML = `
+      <div class="cover"><span>${escapeHtml(it.title)}</span></div>
+      <div class="meta">
+        <div class="t">${escapeHtml(it.title)}</div>
+        <div class="a">${escapeHtml(it.type.toUpperCase())} · ${Math.max(1, Math.round(it.size / 1e6))} MB</div>
+        <div class="loc" title="My Drive/${escapeHtml(it.folder)}/${escapeHtml(it.rel)}">☁ ${escapeHtml(sub)}</div>
+      </div>`;
+    card.addEventListener("click", async () => {
+      if (shelfOpening) return showToast(`Still downloading ${shelfOpening}…`);
+      shelfOpening = it.title;
+      try {
+        const bytes = await downloadShelfItem(it, (d, t) => showToast(`Downloading ${it.title} · ${t ? Math.round((100 * d) / t) : 0}%`));
+        showToast(`Opening ${it.title}…`);
+        await importBytes(it.fileName, bytes, true);
+      } catch (err: any) {
+        showToast(err?.message || String(err));
+      } finally {
+        shelfOpening = "";
+      }
+    });
+    firstRemote ? bookGrid.insertBefore(card, firstRemote) : bookGrid.appendChild(card);
+  }
+}
+onShelfChange(() => {
+  if (document.querySelector("#library")?.classList.contains("open")) void refreshLibrary();
+});
 onLocalChange(() => {
   if (document.querySelector("#library")?.classList.contains("open")) void refreshLibrary();
 });
@@ -3042,6 +3128,7 @@ async function refreshLibrary() {
   }
   renderElsewhere(new Set(books.map((b) => b.id)));
   renderFolders(new Set(books.map((b) => b.id)));
+  renderShelf(new Set(books.map((b) => b.id)));
 }
 
 // Toggle a single book's cloud-library membership from its library card.

@@ -28,6 +28,7 @@ import { applyState, collectState, getDeviceId } from "./sync";
 import { mergeTests, type TestsFile } from "./testSync";
 import { APP_VERSION } from "./version";
 import { BUILD_ID, isWebApp } from "./webApp";
+import { setShelfFolders, setUserShelves, userShelves } from "./driveShelf";
 import { linkTarget, preparePage, type PageAssets, type PageMsg } from "./pageView";
 import { buildIdIndex, findIds, parseIdQuery, type IdEntry, type IdIndex } from "./idIndex";
 import { buildInventory, inventoryFingerprint, parseInventory, renderInventory, setInventories, type Inventory } from "./devices";
@@ -801,6 +802,8 @@ const booksFolder = () => vaultCfg?.sources?.drive?.find((s) => s.id === "books"
 const SETUP_MOVE = "setup:moveBooks"; // "1" = the old book folder still has the library: offer the move
 /** Point the book library's Drive sync at the books source of the vault (once Drive is connected). */
 async function applySources() {
+  // Drive folders of books you add yourself ("library": true): listed in the Library, downloaded when opened
+  setShelfFolders((vaultCfg?.sources?.drive || []).filter((s) => s.library).map((s) => ({ id: s.id, folder: s.folder, types: s.types })));
   const folder = booksFolder();
   if (!folder || !driveConnected()) return;
   const s = loadSyncSettings();
@@ -878,6 +881,7 @@ const SECTIONS: Record<string, { get: () => unknown; set: (d: any) => void }> = 
     },
   },
   picks: { get: () => (Object.keys(chosen).length ? chosen : null), set: (d) => d && typeof d === "object" && ((chosen = { ...d }), saveChosen()) },
+  shelves: { get: () => (userShelves().length ? userShelves() : null), set: (d) => Array.isArray(d) && setUserShelves(d) },
   look: {
     get: () => {
       const l = noteLook();
@@ -908,7 +912,7 @@ async function syncShared(): Promise<string | null> {
     localStorage.setItem("shared:at", JSON.stringify(r.at));
     if (r.push) await appDataWrite(SHARED_FILE, JSON.stringify(r.file));
     if (!applied.length) return null;
-    const names: Record<string, string> = { git: "git", runner: "Mac runner", listen: "voice and speed", picks: "chapter voices", look: "note look" };
+    const names: Record<string, string> = { git: "git", runner: "Mac runner", listen: "voice and speed", picks: "chapter voices", look: "note look", shelves: "Drive libraries" };
     const msg = `From your other devices: ${applied.map((a) => names[a] || a).join(", ")}.`;
     if (applied.includes("git")) void refreshLibrary(true).then((m) => (statusLine = `${msg} ${m}`)).catch(() => {}).finally(rerender);
     if (applied.includes("look")) applyNoteLook();
@@ -3622,6 +3626,7 @@ export function initStudy() {
     qt = window.setTimeout(renderHome, 200);
   });
   window.addEventListener("message", onPageMessage);
+  window.addEventListener("reader-shelves-changed", () => void syncShared()); // a Drive library added or removed
   $("#study-q").addEventListener("keydown", (e) => {
     if ((e as KeyboardEvent).key === "Enter" && lib && openExactId($<HTMLInputElement>("#study-q").value)) e.preventDefault();
   });

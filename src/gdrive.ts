@@ -623,3 +623,38 @@ export async function driveFolderCount(path: string): Promise<number> {
   const r = await authFetch(`${API}/files?q=${q}&fields=files(id)&pageSize=100`);
   return ((await r.json()).files || []).length;
 }
+/**
+ * Every file under a My Drive folder path ("Books"), subfolders included (up to 6 levels), as
+ * { id, name, size, rel } where rel is the path inside the folder ("Polity/Democratic Politics.pdf").
+ * Only files whose extension is in `exts`. Null when the folder does not exist. Reads only; never creates.
+ */
+export async function driveListTree(path: string, exts: string[]): Promise<{ id: string; name: string; size: number; rel: string }[] | null> {
+  let rootId = "root";
+  for (const part of path.split("/").filter(Boolean)) {
+    const q = encodeURIComponent(`mimeType='application/vnd.google-apps.folder' and name='${esc(part)}' and '${rootId}' in parents and trashed=false`);
+    const r = await authFetch(`${API}/files?q=${q}&fields=files(id)&pageSize=1`);
+    const id = (await r.json()).files?.[0]?.id;
+    if (!id) return null;
+    rootId = id;
+  }
+  const want = new Set(exts.map((e) => e.toLowerCase()));
+  const out: { id: string; name: string; size: number; rel: string }[] = [];
+  const walk = async (folderId: string, prefix: string, depth: number) => {
+    let pageToken = "";
+    do {
+      const q = encodeURIComponent(`'${folderId}' in parents and trashed=false`);
+      const r = await authFetch(`${API}/files?q=${q}&fields=nextPageToken,files(id,name,size,mimeType)&pageSize=1000` + (pageToken ? `&pageToken=${pageToken}` : ""));
+      const j = await r.json();
+      for (const f of j.files || []) {
+        if (f.mimeType === "application/vnd.google-apps.folder") {
+          if (depth < 6) await walk(f.id, `${prefix}${f.name}/`, depth + 1);
+        } else if (want.has((f.name.split(".").pop() || "").toLowerCase()) && f.size) {
+          out.push({ id: f.id, name: f.name, size: Number(f.size), rel: prefix + f.name });
+        }
+      }
+      pageToken = j.nextPageToken || "";
+    } while (pageToken);
+  };
+  await walk(rootId, "", 0);
+  return out;
+}

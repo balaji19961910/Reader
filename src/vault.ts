@@ -24,7 +24,7 @@ export interface VaultConfig {
   player?: Record<string, unknown>;
   plan?: { notes: string[]; holidays?: string };
   progress?: { folder: string; saveByDefault?: boolean };
-  sources?: { drive: { id: string; folder: string; types: string[]; sync: "on-demand" | "keep" | "ahead" }[]; legacyBooks?: string };
+  sources?: { drive: { id: string; folder: string; types: string[]; sync: "on-demand" | "keep" | "ahead"; library?: boolean }[]; legacyBooks?: string }; // library: a Drive folder of books shown in the Library (driveShelf.ts)
   devices?: { folder: string };
   lan?: { enabled: boolean; port: number; service: string };
   practice?: { folder: string; runners?: string[]; topics?: { folderPattern: string; notes: string } };

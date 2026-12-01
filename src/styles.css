@@ -2431,3 +2431,9 @@ body:has(#study-player:not([hidden])) #library { padding-bottom: 150px; }
 }
 #web-update button { border: 0; border-radius: var(--r-pill); min-height: 36px; padding: 0 var(--sp-4); background: var(--accent); color: #fff; font: inherit; font-weight: var(--fw-semi); cursor: pointer; }
 #web-update .web-update-later { background: none; color: inherit; padding: 0 var(--sp-2); opacity: var(--o-muted); }
+
+/* ---- Drive libraries in the Library (src/driveShelf.ts) ---- */
+.ds-add { display: inline-flex; gap: var(--sp-2); align-items: center; flex: 1 1 260px; }
+.ds-add[hidden] { display: none; }
+.ds-input { flex: 1; min-width: 0; min-height: 40px; padding: 0 var(--sp-3); border-radius: var(--r-md); border: 1px solid var(--chrome-border, rgba(127,127,127,.3)); background: transparent; color: inherit; font: inherit; font-size: var(--fs-md); }
+.book-card.shelf .cover { opacity: .85; outline: 2px dashed color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: -2px; }

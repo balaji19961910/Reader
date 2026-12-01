@@ -731,8 +731,10 @@ function libraryFromVault(v: VaultData): Library {
   const notes: Note[] = [];
   const pages: Page[] = [];
   for (const [path, f] of Object.entries(v.files)) {
+    // every note, like Obsidian: notes outside the areas (Home.md, practice, Progress, tools) show under All
     const area = areaOf(path);
-    if (!area) continue;
+    if (!area && !path.endsWith(".md")) continue;
+    if (path.split("/").some((d) => d.startsWith("."))) continue; // .reader/, .claude/: hidden, as in Obsidian
     const stem = path.split("/").pop()!.replace(/\.[^.]+$/, "");
     if (path.endsWith(".md"))
       notes.push({ path, area, title: f.text.match(/^# (.+)$/m)?.[1].trim() || stem, text: f.text, mtime: 0 });
@@ -995,12 +997,13 @@ function tick() {
 function cmd(c: "toggle" | "seek" | "skip" | "rate" | "stop", arg = 0) {
   if (!now) return;
   if (isNative()) {
+    if (c === "seek") now.pos = arg;
     N().studyCommand(c, String(arg));
     return;
   }
   if (!audio) return;
   if (c === "toggle") audio.paused ? void audio.play() : audio.pause();
-  else if (c === "seek") audio.currentTime = arg;
+  else if (c === "seek") audio.currentTime = now.pos = arg;
   else if (c === "skip") audio.currentTime = Math.max(0, audio.currentTime + arg);
   else if (c === "rate") audio.playbackRate = arg;
   else if (c === "stop") {
@@ -1347,6 +1350,10 @@ export function studyBack(): boolean {
     return true;
   }
   const sheet = $("#study-sheet");
+  if (sheet.hidden && fullOpen) {
+    closeFull();
+    return true;
+  }
   if (!sheet.hidden) {
     sheet.hidden = true;
     return true;
@@ -1483,7 +1490,7 @@ function renderNotesTree(body: HTMLElement) {
     .map((c, i) => `<button data-folder="${esc(crumbs.slice(1, i + 1).join("/"))}">${esc(c)}</button>`)
     .join("<span>›</span>")}</nav>`;
   for (const [f, n] of [...folders].sort((a, b) => a[0].localeCompare(b[0])))
-    html += `<button class="st-row" data-folder="${esc(prefix + f)}"><span class="st-row-main"><span class="st-row-title">📁 ${esc(f)}</span><span class="st-row-sub">${n} notes</span></span></button>`;
+    html += `<button class="st-row" data-folder="${esc(prefix + f)}"><span class="st-row-main"><span class="st-row-title">📁 ${esc(f)}</span><span class="st-row-sub">${n} note${n === 1 ? "" : "s"}</span></span></button>`;
   for (const n of files.sort((a, b) => a.path.localeCompare(b.path)))
     html += `<button class="st-row" data-note="${esc(n.path)}"><span class="st-row-main"><span class="st-row-title">${esc(n.title)}</span><span class="st-row-sub">${esc(n.path.split("/").pop()!)}</span></span></button>`;
   for (const p of pages.sort((a, b) => a.path.localeCompare(b.path)))
@@ -2103,6 +2110,7 @@ function paintPlayer() {
   const bar = $("#study-player");
   if (!now) {
     bar.hidden = true;
+    closeFull();
     return;
   }
   bar.hidden = false;
@@ -2114,12 +2122,13 @@ function paintPlayer() {
   $("#sp-play").innerHTML = now.playing ? ICON.pause : ICON.play;
   $("#sp-rate").textContent = `${cfg.rate}×`;
   $("#sp-voice-name").textContent = pendingSwitch ? "…" : now.track.voice;
+  paintFull();
   $("#sp-voice").hidden = now.chapter.tracks.length < 2;
   const seek = $<HTMLInputElement>("#sp-seek");
   if (!seeking) {
     seek.max = String(Math.max(1, now.dur));
     seek.value = String(now.pos);
-    seek.style.setProperty("--fill", `${(100 * now.pos) / Math.max(1, now.dur)}%`);
+    seek.style.setProperty("--pct", `${(100 * now.pos) / Math.max(1, now.dur)}%`);
   }
   // keep the current part highlighted on an open chapter page
   if (stack[stack.length - 1] === "chapter")
@@ -2131,6 +2140,172 @@ function paintPlayer() {
 let seeking = false;
 
 // ---- settings sheet --------------------------------------------------------------------
+// ---- full player ------------------------------------------------------------------------
+// Opens from the mini player. Two scrubbers: the part you are in (fine) and the whole track; both show the exact time
+// while you drag. Tap the time to type one ("1:02:33", "62:33" or minutes "62").
+let fullOpen = false;
+let fullDrag = false;
+let fullTrack = "";
+const partEnd = (t: Track, i: number) => (i + 1 < t.marks.length ? t.marks[i + 1].t : t.duration);
+
+/** "1:02:33" → 3753, "62:33" → 3753, "62" → 62 minutes. null when it cannot be read. */
+export function parseTime(s: string): number | null {
+  const t = s.trim().replace(/[.,]/g, ":");
+  if (!t) return null;
+  if (/^\d+$/.test(t)) return Number(t) * 60;
+  if (!/^\d+(:\d{1,2}){1,2}$/.test(t)) return null;
+  const parts = t.split(":").map(Number);
+  if (parts.slice(1).some((x) => x > 59)) return null;
+  return parts.reduce((a, x) => a * 60 + x, 0);
+}
+
+function openFull() {
+  if (!now) return;
+  fullOpen = true;
+  fullTrack = "";
+  $("#study-full").hidden = false;
+  paintFull();
+  $("#study-full .sf-body").scrollTop = 0;
+  const list = $("#sf-parts");
+  const on = list.querySelector<HTMLElement>(".st-mark.on");
+  if (on) list.scrollTop = on.offsetTop - list.clientHeight / 3; // only the list scrolls (it is the offset parent)
+}
+function closeFull() {
+  fullOpen = false;
+  $("#study-full").hidden = true;
+  $("#sf-goto").hidden = true;
+}
+
+function paintFull() {
+  if (!fullOpen) return;
+  if (!now) return closeFull();
+  const t = now.track;
+  const dur = Math.max(1, now.dur || t.duration);
+  if (fullTrack !== t.id) {
+    // new track: parts list and part ticks on the whole-track bar
+    fullTrack = t.id;
+    $("#sf-parts").innerHTML = t.marks
+      .map(
+        (m) => `<button class="st-mark" data-seek="${t.id}" data-t="${m.t}"><span class="st-mark-t">${fmt(m.t)}</span><span class="st-mark-title">${esc(m.title)}</span>${m.id ? `<span class="st-mark-id">${esc(m.id)}</span>` : ""}</button>`,
+      )
+      .join("");
+    $("#sf-ticks").innerHTML = t.marks.map((m) => `<i style="left:${(100 * m.t) / dur}%"></i>`).join("");
+  }
+  const i = markAt(t, now.pos);
+  const m = i >= 0 ? t.marks[i] : null;
+  const a = m ? m.t : 0;
+  const b = m ? partEnd(t, i) : dur;
+  $("#sf-chapter-title").textContent = now.chapter.title;
+  $("#sf-part").textContent = m?.title || now.chapter.title;
+  $("#sf-voice").innerHTML = `🎙 ${esc(t.voice)} · ${esc(trackLabel(t))}`;
+  ($("#sf-voice") as HTMLElement).hidden = now.chapter.tracks.length < 2;
+  $("#sf-partno").textContent = t.marks.length ? `Part ${i + 1} of ${t.marks.length}` : "";
+  $("#sf-play").innerHTML = now.playing ? ICON.pause : ICON.play;
+  $("#sf-rate").textContent = `${cfg.rate}×`;
+  if (!fullDrag) {
+    const ps = $<HTMLInputElement>("#sf-pseek");
+    ps.min = String(a);
+    ps.max = String(Math.max(a + 1, b));
+    ps.value = String(now.pos);
+    ps.style.setProperty("--pct", `${(100 * (now.pos - a)) / Math.max(1, b - a)}%`);
+    const ws = $<HTMLInputElement>("#sf-seek");
+    ws.max = String(dur);
+    ws.value = String(now.pos);
+    ws.style.setProperty("--pct", `${(100 * now.pos) / dur}%`);
+    $("#sf-ppos").textContent = fmt(now.pos - a);
+    $("#sf-plen").textContent = `−${fmt(b - now.pos)} of ${fmt(b - a)}`;
+    $("#sf-pos").textContent = fmt(now.pos);
+    $("#sf-left").textContent = `−${fmt(dur - now.pos)} of ${fmt(dur)}`;
+  }
+  document.querySelectorAll<HTMLElement>("#sf-parts .st-mark").forEach((el, k) => el.classList.toggle("on", k === i));
+}
+
+/** While dragging a scrubber: the exact time (and the part there) above the thumb. */
+function scrubBubble(input: HTMLInputElement, bubble: HTMLElement, label: (v: number) => string) {
+  const v = Number(input.value);
+  const lo = Number(input.min) || 0;
+  const hi = Number(input.max) || 1;
+  const share = (v - lo) / Math.max(1e-9, hi - lo);
+  bubble.hidden = false;
+  bubble.textContent = label(v);
+  const w = input.getBoundingClientRect().width;
+  const bw = bubble.getBoundingClientRect().width;
+  bubble.style.left = `${Math.min(w - bw, Math.max(0, share * w - bw / 2))}px`;
+  input.style.setProperty("--pct", `${share * 100}%`);
+}
+
+function initFull() {
+  const ws = $<HTMLInputElement>("#sf-seek");
+  const ps = $<HTMLInputElement>("#sf-pseek");
+  const partAt = (v: number) => {
+    if (!now) return "";
+    const k = markAt(now.track, v);
+    return k >= 0 ? now.track.marks[k].title : "";
+  };
+  ws.addEventListener("input", () => {
+    fullDrag = true;
+    scrubBubble(ws, $("#sf-bubble"), (v) => `${fmt(v)}${partAt(v) ? " · " + partAt(v) : ""}`);
+  });
+  ps.addEventListener("input", () => {
+    fullDrag = true;
+    const a = Number(ps.min);
+    scrubBubble(ps, $("#sf-pbubble"), (v) => `${fmt(v - a)} into the part · ${fmt(v)}`);
+  });
+  for (const [el, bubble] of [[ws, "#sf-bubble"], [ps, "#sf-pbubble"]] as const)
+    el.addEventListener("change", () => {
+      fullDrag = false;
+      $(bubble).hidden = true;
+      cmd("seek", Number(el.value));
+      paintFull();
+      paintPlayer();
+    });
+  $("#sf-close").addEventListener("click", closeFull);
+  $("#sf-chapter").addEventListener("click", () => {
+    if (!now) return;
+    const key = now.chapter.key;
+    closeFull();
+    if (!stack.length) void openStudy().then(() => openChapter(key));
+    else openChapter(key);
+  });
+  $("#sf-play").addEventListener("click", () => cmd("toggle"));
+  $("#sf-back").addEventListener("click", () => cmd("skip", -30));
+  $("#sf-fwd").addEventListener("click", () => cmd("skip", 30));
+  $("#sf-prev").addEventListener("click", () => jumpMark(-1));
+  $("#sf-next").addEventListener("click", () => jumpMark(1));
+  $("#sf-voice").addEventListener("click", openVoiceSheet);
+  $("#sf-rate").addEventListener("click", () => $("#sp-rate").click());
+  $("#sf-note").addEventListener("click", () => {
+    closeFull();
+    $("#sp-note").click();
+  });
+  $("#study-full").addEventListener("click", (e) => {
+    const n = (e.target as HTMLElement).closest<HTMLElement>("[data-nudge]");
+    if (n && now) cmd("seek", Math.max(0, Math.min(now.dur, now.pos + Number(n.dataset.nudge))));
+  });
+  const goto = $<HTMLFormElement>("#sf-goto");
+  const gi = $<HTMLInputElement>("#sf-goto-input");
+  $("#sf-pos").addEventListener("click", () => {
+    goto.hidden = false;
+    gi.value = now ? fmt(now.pos) : "";
+    gi.focus();
+    gi.select();
+  });
+  $("#sf-goto-cancel").addEventListener("click", () => (goto.hidden = true));
+  goto.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const t = parseTime(gi.value);
+    if (t === null || !now) return toast("Write the time as 1:02:33, 62:33 or minutes (62).");
+    if (t > now.dur) return toast(`The track is ${fmt(now.dur)} long.`);
+    cmd("seek", t);
+    goto.hidden = true;
+    paintFull();
+    paintPlayer();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (fullOpen && e.key === "Escape" && $("#study-sheet").hidden) closeFull();
+  });
+}
+
 const settingsOpen = () => !$("#study-sheet").hidden && $("#study-sheet-body").dataset.mode !== "voice";
 const voiceSheetOpen = () => !$("#study-sheet").hidden && $("#study-sheet-body").dataset.mode === "voice";
 
@@ -2639,11 +2814,8 @@ export function initStudy() {
     if (now.chapter.note) openNote(now.chapter.note, { sid, heading: now.chapter.heading || undefined });
     else openChapter(now.chapter.key);
   });
-  $("#sp-info").addEventListener("click", () => {
-    if (!now) return;
-    if (!stack.length) void openStudy().then(() => openChapter(now!.chapter.key));
-    else openChapter(now.chapter.key);
-  });
+  $("#sp-info").addEventListener("click", openFull);
+  initFull();
   const seek = $<HTMLInputElement>("#sp-seek");
   seek.addEventListener("input", () => {
     seeking = true;

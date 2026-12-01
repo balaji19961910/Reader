@@ -184,3 +184,14 @@ reading positions, bookmarks, highlights, review schedules and settings stay on 
 - **PDFs on older phones:** pdf.js gets small fallbacks (`URL.parse`, `Map.getOrInsertComputed`,
   `Uint8Array.toBase64/fromBase64/toHex`, `Promise.try`) so PDFs open on WebView 124.
 - Logic: `src/audioVariants.ts`; tests on the real media index: `node scripts/test-audio-variants.mts`.
+
+## Every note, full player, tidy buttons (1 Dec 2026)
+
+- **Every note:** the sync now fetches every `.md` in the vault (Home, README, `practice/`, `Progress/`, `tools/`), not only
+  the areas' folders; the Notes tab shows them under *All*, like Obsidian. Folders starting with `.` stay hidden.
+  `WANTED_RULES` in `src/vault.ts` forces one full pass when the filter changes.
+- **Full player:** tap the mini player. Part title, voice, *This part* and *Whole track* scrubbers (part ticks; the exact
+  time and part show while you drag), tap the time to type one (`1:02:33`, `62:33` or minutes `62`), ±5 s, ±30 s,
+  previous/next part, speed, parts list. Back or ⌄ closes it.
+- **Buttons:** Study tabs are one segmented bar (labels never spill), voice chips are one centred line, and the player's
+  seek bars show their track again (`--pct`, not `--fill`).

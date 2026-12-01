@@ -34,7 +34,11 @@ export interface VaultData {
   commit: string;
   synced: number;
   files: Record<string, { sha: string; text: string; big?: boolean }>;
+  rules?: number; // WANTED_RULES the copy was made with
 }
+// Bump when wanted() changes, so the next sync takes a full pass even if the branch has not moved.
+// 2 (1 Dec 2026): every .md note in the vault, like Obsidian shows them, not only the areas' folders.
+export const WANTED_RULES = 2;
 
 const CONF_KEY = "vault:conf";
 const DATA_KEY = "vault:data";
@@ -159,7 +163,8 @@ export function wanted(cfg: VaultConfig, path: string): boolean {
     return !cfg.media.binary.some((b) => globRe(b).test(path)) && /\.(json|md|java|py|js|rs)$/.test(path);
   const parts = path.split("/");
   if (parts.slice(0, -1).some((d) => d.startsWith(".") || cfg.skip.includes(d))) return false;
-  if (!cfg.areas.some((a) => path.startsWith(a.folder + "/"))) return false;
+  // outside the areas: every note (Home.md, README.md, tools/…), but not pages, data or code
+  if (!cfg.areas.some((a) => path.startsWith(a.folder + "/"))) return path.endsWith(".md");
   if (cfg.media.binary.some((b) => globRe(b).test(path))) return false;
   return cfg.text.some((t) => globRe(t).test(path));
 }
@@ -179,7 +184,7 @@ export async function syncVault(
   const br = await (await gh(c, `/branches/${encodeURIComponent(c.branch)}`)).json();
   const commit: string = br.commit.sha;
   const treeSha: string = br.commit.commit.tree.sha;
-  if (data && data.commit === commit) return { changed: 0, removed: 0, upToDate: true, data };
+  if (data && data.commit === commit && data.rules === WANTED_RULES) return { changed: 0, removed: 0, upToDate: true, data };
 
   const tree = await (await gh(c, `/git/trees/${treeSha}?recursive=1`)).json();
   if (tree.truncated) console.warn("vault: git tree listing was truncated; some files may be missing");
@@ -224,7 +229,7 @@ export async function syncVault(
   );
   const removed = Object.keys(old).filter((p) => !files[p]).length;
   const changed = todo.length + (old[CONFIG_PATH]?.sha === cfgEntry.sha ? 0 : 1);
-  data = { repo: c.repo, branch: c.branch, commit, synced: Date.now(), files };
+  data = { repo: c.repo, branch: c.branch, commit, synced: Date.now(), files, rules: WANTED_RULES };
   await set(DATA_KEY, data);
   // drop large-file copies that no file points to any more
   const live = new Set(Object.values(files).filter((f) => f.big).map((f) => BIG_KEY + f.sha));

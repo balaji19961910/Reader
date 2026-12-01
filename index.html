@@ -484,6 +484,51 @@
           <button id="sp-note" class="icon-btn" title="Open the note here"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"/></svg></button>
         </div>
       </div>
+      <div id="study-full" class="sf" hidden role="dialog" aria-label="Now playing">
+        <div class="sf-head">
+          <button id="sf-close" class="icon-btn" title="Close" aria-label="Close the player"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg></button>
+          <span class="sf-head-title">Now playing</span>
+          <button id="sf-chapter" class="icon-btn" title="Open the chapter" aria-label="Open the chapter"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 13h2v-2H3v2zm0 4h2v-2H3v2zm0-8h2V7H3v2zm4 4h14v-2H7v2zm0 4h14v-2H7v2zM7 7v2h14V7H7z"/></svg></button>
+        </div>
+        <div class="sf-body">
+          <div class="sf-chapter" id="sf-chapter-title"></div>
+          <h2 class="sf-part" id="sf-part"></h2>
+          <div class="sf-meta"><button id="sf-voice" class="chip sf-chip"></button><span id="sf-partno"></span></div>
+
+          <div class="sf-scrub">
+            <div class="sf-label">This part</div>
+            <div class="sf-wrap"><input id="sf-pseek" type="range" step="0.5" aria-label="Position in this part"><output id="sf-pbubble" class="sf-bubble" hidden></output></div>
+            <div class="sf-times"><span id="sf-ppos"></span><span id="sf-plen"></span></div>
+          </div>
+          <div class="sf-scrub">
+            <div class="sf-label">Whole track</div>
+            <div class="sf-wrap"><div id="sf-ticks" class="sf-ticks" aria-hidden="true"></div><input id="sf-seek" type="range" step="1" aria-label="Position in the whole track"><output id="sf-bubble" class="sf-bubble" hidden></output></div>
+            <div class="sf-times"><button id="sf-pos" class="sf-timebtn" title="Go to an exact time">0:00</button><span id="sf-left"></span></div>
+          </div>
+          <form id="sf-goto" class="sf-goto" hidden>
+            <label for="sf-goto-input">Go to</label>
+            <input id="sf-goto-input" inputmode="numeric" autocomplete="off" placeholder="h:mm:ss" />
+            <button class="open-btn" type="submit">Go</button>
+            <button class="open-btn ghost" type="button" id="sf-goto-cancel">Cancel</button>
+          </form>
+
+          <div class="sf-controls">
+            <button id="sf-prev" class="icon-btn sf-btn" title="Previous part" aria-label="Previous part"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg></button>
+            <button id="sf-back" class="icon-btn sf-btn" title="Back 30 s" aria-label="Back 30 seconds"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 5V1L7 6l5 5V7a6 6 0 1 1-6 6H4a8 8 0 1 0 8-8z"/></svg><span class="sf-n">30</span></button>
+            <button id="sf-play" class="icon-btn sf-btn sf-main" aria-label="Play or pause"></button>
+            <button id="sf-fwd" class="icon-btn sf-btn" title="Forward 30 s" aria-label="Forward 30 seconds"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 5V1l5 5-5 5V7a6 6 0 1 0 6 6h2a8 8 0 1 1-8-8z"/></svg><span class="sf-n">30</span></button>
+            <button id="sf-next" class="icon-btn sf-btn" title="Next part" aria-label="Next part"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg></button>
+          </div>
+          <div class="sf-row2">
+            <button class="chip sf-chip" data-nudge="-5">−5 s</button>
+            <button class="chip sf-chip" data-nudge="5">+5 s</button>
+            <button id="sf-rate" class="chip sf-chip">1×</button>
+            <button id="sf-note" class="chip sf-chip">Note</button>
+          </div>
+          <h3 class="st-h">Parts</h3>
+          <div id="sf-parts" class="st-marks"></div>
+        </div>
+      </div>
       <div id="study-toast" hidden></div>
     </div>
     <div id="scrim"></div>

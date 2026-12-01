@@ -264,6 +264,7 @@ reading positions, bookmarks, highlights, review schedules and settings stay on 
   match-the-following from "Words you will see". Choose kinds, PYQs only, 10/20/50 and not seen or missed; or one
   random question; or one subject; or *Test* on a note. Score at the end, *Retry missed*, and a link from every
   question to its place in the note. Keys: t/f, a–e, 1–3, Enter.
+- **Interactive pages work offline and keep their state:** the story, map and study pages bring their libraries and fonts with the app, remember where you were (theme, answers, progress), and their links to IDs (`obsidian://search?query=pol4-03`), notes and other pages open inside Reader.
 - **Search by ID:** type `pol4-02` (or `POL4 2`) and press Enter to open the note at that subtopic; `pol4` lists the chapter's subtopics, `pol` every Polity ID, `pol-07` subtopic 7 of each Polity chapter, `C05` a FAANG topic.
 - **Test scores and drafts on every device** (through Drive, like shared settings): answers on the phone and the
   Mac add up; a written draft follows you, newest edit first.

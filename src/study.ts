@@ -26,6 +26,7 @@ import { SCHEMES, applyNoteLook, decorateCode, noteLook, outlineOf, setNoteLook 
 import { CODE_FONTS, NOTE_FONTS } from "./fonts";
 import { applyState, collectState, getDeviceId } from "./sync";
 import { mergeTests, type TestsFile } from "./testSync";
+import { linkTarget, preparePage, type PageAssets, type PageMsg } from "./pageView";
 import { buildIdIndex, findIds, parseIdQuery, type IdEntry, type IdIndex } from "./idIndex";
 import { buildInventory, inventoryFingerprint, parseInventory, renderInventory, setInventories, type Inventory } from "./devices";
 import { getBook as dbGetBook, listBooks } from "./db";
@@ -2699,18 +2700,93 @@ function paintFollow() {
 }
 
 // ---- page view -----------------------------------------------------------------
+// Interactive pages (src/pageView.ts): libraries inline from public/page-assets/, a storage of their own kept here
+// per page ("page:<path>"), and links handed back to Reader.
+let pageManifest: Promise<Record<string, string>> | null = null;
+const assetText = new Map<string, Promise<string | null>>();
+const assetData = new Map<string, Promise<string | null>>();
+const fetchAsset = (f: string) => fetch(`/page-assets/${f}`).then((r) => (r.ok ? r : Promise.reject(new Error(String(r.status)))));
+const pageAssets: PageAssets = {
+  text: async (url) => {
+    pageManifest ||= fetch("/page-assets/manifest.json").then((r) => r.json()).catch(() => ({}));
+    const f = (await pageManifest)[url];
+    if (!f) return null;
+    if (!assetText.has(f)) assetText.set(f, fetchAsset(f).then((r) => r.text()).catch(() => null));
+    return assetText.get(f)!;
+  },
+  data: (file) => {
+    if (!assetData.has(file))
+      assetData.set(
+        file,
+        fetchAsset(file)
+          .then((r) => r.blob())
+          .then((b) => new Promise<string | null>((res) => {
+            const fr = new FileReader();
+            fr.onload = () => res(String(fr.result).replace(/^data:[^;,]*/, `data:${/\.woff2$/.test(file) ? "font/woff2" : b.type || "application/octet-stream"}`));
+            fr.onerror = () => res(null);
+            fr.readAsDataURL(b);
+          }))
+          .catch(() => null),
+      );
+    return assetData.get(file)!;
+  },
+};
+let pageOpen = ""; // path of the page on screen
+const pageErrors: string[] = []; // script errors the open pages reported (for the console and tests)
+const pageStoreKey = (path: string) => `page:${path}`;
+function pageStore(path: string): Record<string, string> {
+  try {
+    const v = JSON.parse(localStorage.getItem(pageStoreKey(path)) || "{}");
+    return v && typeof v === "object" ? v : {};
+  } catch {
+    return {};
+  }
+}
+async function showPageHtml(p: Page, html: string) {
+  const ready = await preparePage(html, pageStore(p.path), pageAssets);
+  if (stack[stack.length - 1] === "page" && pageOpen === p.path) $<HTMLIFrameElement>("#study-page-frame").srcdoc = ready;
+}
 function openPage(path: string) {
-  const p = lib?.pages.find((x) => x.path === path) || pageByStem.get(path.toLowerCase());
+  const p = lib?.pages.find((x) => x.path === path) || pageByStem.get(path.toLowerCase()) || pageByStem.get(path.split("/").pop()!.replace(/\.html?$/i, "").toLowerCase());
   if (!p) return toast("Page not in the library");
+  pageOpen = p.path;
   $("#study-page-title").textContent = p.title;
   const frame = $<HTMLIFrameElement>("#study-page-frame");
-  if (p.big && !p.html) {
-    frame.srcdoc = "";
-    void bigText(p.sha!).then((html) => {
-      if (stack[stack.length - 1] === "page" && $("#study-page-title").textContent === p.title) frame.srcdoc = html || "<p>This page is not on the device yet. Sync the notes (⚙).</p>";
-    });
-  } else frame.srcdoc = p.html;
+  frame.srcdoc = "";
   show("page");
+  if (p.big && !p.html) {
+    void bigText(p.sha!).then((html) => {
+      if (html) void showPageHtml(p, html);
+      else if (pageOpen === p.path) frame.srcdoc = "<p>This page is not on the device yet. Sync the notes (⚙).</p>";
+    });
+  } else void showPageHtml(p, p.html);
+}
+/** What a page posts: its storage, or a link to follow. */
+function onPageMessage(e: MessageEvent) {
+  const frame = $<HTMLIFrameElement>("#study-page-frame");
+  if (e.source !== frame.contentWindow || !pageOpen) return;
+  const d = e.data as PageMsg;
+  if (d?.rp === "store" && d.local && typeof d.local === "object") {
+    try {
+      if (Object.keys(d.local).length) localStorage.setItem(pageStoreKey(pageOpen), JSON.stringify(d.local));
+      else localStorage.removeItem(pageStoreKey(pageOpen));
+    } catch {
+      toast("This page's saved state is too big to keep.");
+    }
+  } else if (d?.rp === "error") {
+    pageErrors.push(`${pageOpen}: ${d.msg} ${d.src}`.trim());
+    console.warn("page error", pageOpen, d.msg, d.src);
+  } else if (d?.rp === "link" && typeof d.href === "string") {
+    const t = linkTarget(d.href, pageOpen);
+    if (t.kind === "web") void openExternal(t.url);
+    else if (t.kind === "page") openPage(t.path);
+    else if (t.kind === "note") openNote(t.path, { heading: t.heading });
+    else if (t.kind === "id" && !openExactId(t.q)) {
+      goTab("notes");
+      $<HTMLInputElement>("#study-q").value = t.q;
+      renderHome();
+    }
+  }
 }
 
 // ---- mini player -------------------------------------------------------------------
@@ -3542,6 +3618,7 @@ export function initStudy() {
     clearTimeout(qt);
     qt = window.setTimeout(renderHome, 200);
   });
+  window.addEventListener("message", onPageMessage);
   $("#study-q").addEventListener("keydown", (e) => {
     if ((e as KeyboardEvent).key === "Enter" && lib && openExactId($<HTMLInputElement>("#study-q").value)) e.preventDefault();
   });
@@ -3635,4 +3712,4 @@ export function initStudy() {
 }
 
 // For tests / the console.
-(window as any).__study = { planDownloads, wantedChapters, pickTrack, saveProgress, get lib() { return lib; }, get plans() { return plans; }, get problems() { return problems; }, get problemsNote() { return problemsNote; }, get problemOpen() { return problemOpen; } };
+(window as any).__study = { pageErrors, openPage, planDownloads, wantedChapters, pickTrack, saveProgress, get lib() { return lib; }, get plans() { return plans; }, get problems() { return problems; }, get problemsNote() { return problemsNote; }, get problemOpen() { return problemOpen; } };

@@ -275,3 +275,19 @@ reading positions, bookmarks, highlights, review schedules and settings stay on 
 - Layering fixed: sheets and menus come above every section; the dimming layer no longer covers the Library.
 - Checked at 375 px and 1280 px: every section, view and Settings group, button text centred (measured), back from any
   section top goes to Today.
+
+## Skip parts of notes (1 Dec 2026)
+
+- **Skip** chip in a note's header (next to Outline). It opens a panel of toggles, and each shows how many parts of the open note it covers:
+  - **Content:** Beyond the book (🔍 boxes and sections), More details (📚 further reading), Then → now.
+  - **Orientation:** Introductions (the text under the note's title, under "Chapter N —" and under each "Part …"), What's in this chapter (Contents, layout and reading-order boxes, "… at a glance", mind maps, Article maps), Sources and resources.
+  - **Exam:** Mains — how to write it, Prelims — what they ask, In short.
+  - **Practice:** Questions and self-tests (✅ self-tests, PYQ lists, MCQs, practice and current-affairs questions, flashcards), and **Answers**, which are blurred, not removed: tap one to see it.
+- **Presets:** Show everything · Book only (no beyond-the-book, more details, Then → now, sources) · Quick revision (only the essentials, Then → now, Mains, Prelims and In short) · Practice (answers hidden).
+- **Markers:** a skipped part leaves one line, "⤼ Skipped · More details …". Tap it to read that part. The markers can be turned off.
+- **Never skipped:** 📘 The essentials, subtopic headings (A6., B11. …) and their 🔖 ID lines, the breadcrumb.
+  Going to a subtopic (ID search), a heading link or the audio's place opens the skipped part around it. Outline lists only what is shown.
+- **Saved:** per device (`notes:skip`) and shared with your other devices through Drive (section `skips`).
+- Parts are found by box titles and headings the vault already uses, so no note needs special marks. Logic: `src/noteSkip.ts`.
+  Tests on the real vault: `node --experimental-strip-types scripts/test-note-skip.mts` (514 notes, 4,112 boxes, 4,921 headings: every known title lands in its kind, and no essentials box or subtopic heading is ever skipped).
+

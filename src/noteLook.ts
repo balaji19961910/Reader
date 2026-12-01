@@ -139,7 +139,7 @@ export async function decorateCode(root: HTMLElement) {
 /** The headings of a note, for the Outline list. */
 export function outlineOf(root: HTMLElement): { el: HTMLElement; level: number; text: string }[] {
   return [...root.querySelectorAll<HTMLElement>("h1, h2, h3, h4")]
-    .filter((h) => !h.closest(".callout, .mmd, .dv, .fc"))
+    .filter((h) => !h.closest(".callout, .mmd, .dv, .fc, .sk-hide"))
     .map((el) => ({ el, level: Number(el.tagName[1]), text: (el.textContent || "").trim() }))
     .filter((x) => x.text);
 }

@@ -23,6 +23,7 @@ import { runQuery } from "./dataview";
 import { allSchedules, grade, isNew, mergeSchedules, next as nextSched, parseCards, queue as cardQueue, schedOf, type Card, type Grade } from "./flashcards";
 import { loadSyncSettings, saveSyncSettings } from "./cloud";
 import { SCHEMES, applyNoteLook, decorateCode, noteLook, outlineOf, setNoteLook } from "./noteLook";
+import { SKIP_KINDS, SKIP_PRESETS, applySkips, markSkips, revealFor, setSkipSettings, skipCounts, skipSettings, skipTap, type SkipKind } from "./noteSkip";
 import { CODE_FONTS, NOTE_FONTS } from "./fonts";
 import { applyState, collectState, getDeviceId } from "./sync";
 import { mergeTests, type TestsFile } from "./testSync";
@@ -889,6 +890,14 @@ const SECTIONS: Record<string, { get: () => unknown; set: (d: any) => void }> = 
     },
     set: (d) => d && setNoteLook({ font: d.font, code: d.code, scheme: d.scheme }),
   },
+  skips: {
+    get: () => skipSettings(),
+    set: (d) => {
+      if (!d || !Array.isArray(d.kinds)) return;
+      setSkipSettings({ kinds: d.kinds, marks: d.marks !== false });
+      refreshSkips();
+    },
+  },
 };
 const jsonOf = (k: string) => {
   try {
@@ -912,7 +921,7 @@ async function syncShared(): Promise<string | null> {
     localStorage.setItem("shared:at", JSON.stringify(r.at));
     if (r.push) await appDataWrite(SHARED_FILE, JSON.stringify(r.file));
     if (!applied.length) return null;
-    const names: Record<string, string> = { git: "git", runner: "Mac runner", listen: "voice and speed", picks: "chapter voices", look: "note look", shelves: "Drive libraries" };
+    const names: Record<string, string> = { git: "git", runner: "Mac runner", listen: "voice and speed", picks: "chapter voices", look: "note look", skips: "skipped parts", shelves: "Drive libraries" };
     const msg = `From your other devices: ${applied.map((a) => names[a] || a).join(", ")}.`;
     if (applied.includes("git")) void refreshLibrary(true).then((m) => (statusLine = `${msg} ${m}`)).catch(() => {}).finally(rerender);
     if (applied.includes("look")) applyNoteLook();
@@ -2642,9 +2651,13 @@ function openNote(ref: string, opts: { heading?: string; sid?: string; find?: st
     noteOpen = n;
     body.innerHTML = renderNote(n);
     decorate(body, n.path);
+    markSkips(body);
+    applySkips(body);
   }
   $("#study-note-title").textContent = n.title;
   $("#study-note-toc").hidden = true;
+  closeSkipPanel();
+  paintSkipChip();
   const nc = cardsByNote.get(n.path)?.length || 0;
   $("#study-note-cards").hidden = !nc;
   $("#study-note-cards").textContent = `${nc} cards`;
@@ -2661,6 +2674,7 @@ function openNote(ref: string, opts: { heading?: string; sid?: string; find?: st
     if (opts.sid) target = findSubtopic(body, opts.sid);
     if (!target && opts.heading) target = findHeading(body, opts.heading);
     if (!target && opts.find) target = findText(body, opts.find);
+    target = revealFor(body, target); // a skipped part opens when you go to something inside it
     if (target) {
       target.scrollIntoView({ block: "start" });
       flash(target);
@@ -2691,7 +2705,7 @@ function followAudio() {
   const sid = i >= 0 ? now.track.marks[i].id : undefined;
   if (!sid || sid === lastFollowed) return;
   lastFollowed = sid;
-  const el = findSubtopic($("#study-note-body"), sid);
+  const el = revealFor($("#study-note-body"), findSubtopic($("#study-note-body"), sid));
   if (el) {
     el.scrollIntoView({ block: "start", behavior: "smooth" });
     flash(el);
@@ -3213,8 +3227,75 @@ async function connect() {
   renderHome();
 }
 
+// ---- skip parts of notes (src/noteSkip.ts) ----------------------------------------------------------------------
+function paintSkipChip() {
+  const n = skipSettings().kinds.length;
+  const b = $("#study-note-skip");
+  b.textContent = n ? `Skip · ${n}` : "Skip";
+  b.classList.toggle("on", n > 0);
+}
+function closeSkipPanel() {
+  $("#study-note-skips").hidden = true;
+  $("#study-note-skip").setAttribute("aria-expanded", "false");
+}
+function renderSkipPanel() {
+  const s = skipSettings();
+  const on = new Set(s.kinds);
+  const counts = skipCounts($("#study-note-body"));
+  const same = (a: SkipKind[]) => a.length === on.size && a.every((k) => on.has(k));
+  let h = `<h4>Presets</h4><div class="sk-presets">${SKIP_PRESETS.map((p) => `<button type="button" class="chip ${same(p.kinds) ? "on" : ""}" data-skippreset="${p.id}">${esc(p.label)}</button>`).join("")}</div>`;
+  let group = "";
+  for (const k of SKIP_KINDS) {
+    if (k.group !== group) h += `<h4>${esc((group = k.group))}</h4>`;
+    const c = counts[k.id];
+    h += `<label class="sk-row"><input type="checkbox" data-skip="${k.id}" ${on.has(k.id) ? "checked" : ""}><span><b>${k.id === "answers" ? "Hide" : "Skip"} ${esc(k.label.replace(/ \(tap to see\)$/, ""))}</b><small>${esc(k.hint)}</small></span><span class="sk-n">${c ? `${c} here` : "none here"}</span></label>`;
+  }
+  h += `<h4>Display</h4><label class="sk-row"><input type="checkbox" data-skipmarks ${s.marks ? "checked" : ""}><span><b>Show a line where a part is skipped</b><small>tap the line to read that part</small></span></label>`;
+  h += `<p class="st-note">Applies to every note, on all your devices. Going to a subtopic, a link or the audio's place opens a skipped part.</p>`;
+  $("#study-note-skips").innerHTML = h;
+}
+function toggleSkipPanel() {
+  const p = $("#study-note-skips");
+  if (!p.hidden) return closeSkipPanel();
+  $("#study-note-toc").hidden = true;
+  $("#study-note-outline").setAttribute("aria-expanded", "false");
+  renderSkipPanel();
+  p.hidden = false;
+  $("#study-note-skip").setAttribute("aria-expanded", "true");
+  (p.querySelector("input, button") as HTMLElement | null)?.focus();
+}
+function refreshSkips() {
+  const body = document.getElementById("study-note-body");
+  if (body && noteOpen) applySkips(body);
+  if (document.getElementById("study-note-skip")) paintSkipChip();
+  const p = document.getElementById("study-note-skips");
+  if (p && !p.hidden) renderSkipPanel();
+}
+function onSkipChange(e: Event) {
+  const t = e.target as HTMLInputElement;
+  const s = skipSettings();
+  if (t.dataset.skip) {
+    const k = t.dataset.skip as SkipKind;
+    setSkipSettings({ kinds: t.checked ? [...new Set([...s.kinds, k])] : s.kinds.filter((x) => x !== k) });
+  } else if (t.dataset.skipmarks !== undefined) setSkipSettings({ marks: t.checked });
+  else return;
+  refreshSkips();
+  void syncShared();
+}
+function onSkipClick(t: HTMLElement): boolean {
+  const pre = t.closest<HTMLElement>("[data-skippreset]");
+  if (pre) {
+    const p = SKIP_PRESETS.find((x) => x.id === pre.dataset.skippreset);
+    if (p) setSkipSettings({ kinds: p.kinds }), refreshSkips(), void syncShared();
+    return true;
+  }
+  const body = document.getElementById("study-note-body");
+  return !!body && body.contains(t) && skipTap(body, t);
+}
+
 async function onClick(e: MouseEvent) {
   if (onTestClick(e.target as HTMLElement)) return;
+  if (onSkipClick(e.target as HTMLElement)) return;
   const el = (e.target as HTMLElement).closest<HTMLElement>(
     "[data-group],[data-section],[data-view],[data-practice-folder],[data-act],[data-notefont],[data-codefont],[data-scheme],[data-notesize],[data-outline],[data-problem],[data-runlang],[data-runlimit],[data-tick],[data-plan-block],[data-area],[data-review],[data-grade],.mmd,[data-chapter],[data-note],[data-page],[data-folder],[data-play],[data-get],[data-rm],[data-seek],[data-sidnote],[data-pick],[data-upnext],[data-setvoice],a.wl",
   );
@@ -3239,7 +3320,7 @@ async function onClick(e: MouseEvent) {
   if (el.matches("a.wl")) {
     e.preventDefault();
     if (!d.note && d.h) {
-      const t = findHeading($("#study-note-body"), d.h);
+      const t = revealFor($("#study-note-body"), findHeading($("#study-note-body"), d.h));
       t?.scrollIntoView({ block: "start" });
       if (t) flash(t);
     } else openNote(d.note!, { heading: d.h || undefined });
@@ -3325,6 +3406,7 @@ async function onClick(e: MouseEvent) {
   if (d.codefont) return setNoteLook({ code: d.codefont }), openSheet();
   if (d.scheme) return setNoteLook({ scheme: d.scheme }), openSheet();
   if (d.notesize) return setNoteLook({ size: Math.max(13, Math.min(24, noteLook().size + Number(d.notesize))) }), openSheet();
+  if (d.act === "note-skip") return toggleSkipPanel();
   if (d.act === "note-outline") {
     const toc = $("#study-note-toc");
     const btn = $("#study-note-outline");
@@ -3561,6 +3643,7 @@ export function initStudy() {
   window.addEventListener("keydown", onShortcut);
   const root = $("#study-root");
   root.addEventListener("click", (e) => void onClick(e as MouseEvent));
+  $("#study-note-skips").addEventListener("change", onSkipChange);
   root.addEventListener("change", async (e) => {
     const inp = e.target as HTMLInputElement;
     if (inp.dataset.act === "file" && inp.files?.[0]) {

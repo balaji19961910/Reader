@@ -27,7 +27,13 @@ npm install
 npm run dev            # web build at http://localhost:1420
 ```
 
-Open **Study** (graduation-cap button in the Library), then **⚙**:
+The app has five sections of equal weight — **Today**, **Library**, **Notes**, **Listen**, **Review** — as a tab bar on
+phones and a sidebar on the Mac, plus **Settings** (the ⚙ in each header, or the sidebar). Today shows what to do next:
+continue reading, continue listening, today's plan and cards due. Library holds books and PDFs only. Notes is the vault
+like Obsidian shows it. Listen has the chapter audio (and what is on this device). Review has cards, practice problems
+and the full plan. Reading a book is full screen; the tabs come back when you close it.
+
+Open **Settings → Sync**:
 
 1. **Notes from git:** enter `owner/repository` of the vault, the branch (`main`) and a GitHub token.
    Make the token at GitHub → Settings → Developer settings → **Fine-grained tokens**:
@@ -44,14 +50,14 @@ Open **Study** (graduation-cap button in the Library), then **⚙**:
 
 Everything else comes from the vault's `.reader/` folder (like Obsidian's `.obsidian/`): the Drive folders for audio,
 PDFs, books (`Reader/Books`) and APKs, the plan, the practice problems. A **Set up** card in Study lists anything still
-missing. Devices on the same Wi-Fi can pair (⚙ → Devices on this Wi-Fi) to copy books and, without internet, sync notes
+missing (on Today). Devices on the same Wi-Fi can pair (Settings → Sync → Devices on this Wi-Fi) to copy books and, without internet, sync notes
 and progress ([docs/SYNC-DESIGN.md](docs/SYNC-DESIGN.md)).
 
 In the Library, **＋ Add folder** shows the books in a folder on this Mac or phone (they stay where they are; each
 card says where a book is). Notes read like Obsidian: pick the text and code fonts, the size and a colour scheme in
-Study → ⚙ → Notes; code is syntax-highlighted with a Copy button, and **Outline** jumps between headings.
+Settings → Notes; code is syntax-highlighted with a Copy button, and **Outline** jumps between headings.
 
-The **Plan** tab shows today's reading from the vault's Reading Plan: the next chapter of each book and the pages
+**Review → Plan** (and Today) shows today's reading from the vault's Reading Plan: the next chapter of each book and the pages
 a day that finish the month's block on time.
 
 **Practice:** a DSA topic note shows a **💻 N problems** chip. A problem shows its statement, examples and
@@ -120,7 +126,7 @@ Notes need no build step: push them, and Reader picks them up on the next sync.
 
 ```
 .
-├── index.html                 # all screens (Library, Reader, Study overlays)
+├── index.html                 # all screens: the section tabs, Library, Reader, Study screens, Settings
 ├── src/
 │   ├── main.ts                # app shell: library, reader, settings, back handling
 │   ├── study.ts               # Study: library model, screens, player, download rules

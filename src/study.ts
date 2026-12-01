@@ -30,6 +30,7 @@ import { getBook as dbGetBook, listBooks } from "./db";
 import { localItems, readAll as readFolderBook } from "./localSources";
 import { mergeShared, type SharedFile } from "./sharedSettings";
 import { neighbour, setOf } from "./audioVariants";
+import { goTab } from "./nav";
 import { alternatives, choiceOf, choose, mapPosition, typeOf, variantLabel, variantOf, type Choice } from "./audioVariants";
 /** Books in the app plus books in this device's folders (not yet opened), for the device's file list. */
 async function allLocalBooks() {
@@ -1507,7 +1508,22 @@ function findSubtopic(root: HTMLElement, sid: string): HTMLElement | null {
 // ---------------------------------------------------------------------------
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T;
-let tab: "plan" | "chapters" | "notes" | "review" | "downloads" = (localStorage.getItem("study:tab") as any) || "chapters";
+type View = "today" | "plan" | "chapters" | "notes" | "review" | "downloads" | "practice";
+let tab: View = "today";
+// The app's sections (src/nav.ts). Each shows one or more views of the Study library, chosen with chips under the
+// search box; the area chips (All, UPSC, FAANG) filter every view except Today.
+type Section = "today" | "notes" | "listen" | "review";
+let section: Section = "today";
+const SECTION_VIEWS: Record<Section, { title: string; search: string; views: [View, string][] }> = {
+  today: { title: "Today", search: "Search notes, chapters, IDs (pol2-06)…", views: [["today", "Today"]] },
+  notes: { title: "Notes", search: "Search notes…", views: [["notes", "Notes"]] },
+  listen: { title: "Listen", search: "Search chapters and parts…", views: [["chapters", "Chapters"], ["downloads", "On this device"]] },
+  review: { title: "Review", search: "Search cards and problems…", views: [["review", "Cards"], ["practice", "Practice"], ["plan", "Plan"]] },
+};
+const viewOf = (s: Section): View => {
+  const v = localStorage.getItem(`study:view:${s}`) as View | null;
+  return v && SECTION_VIEWS[s].views.some(([x]) => x === v) ? v : SECTION_VIEWS[s].views[0][0];
+};
 let notesFolder = "";
 let area = localStorage.getItem("study:area") || ""; // "" = every area
 const areaOfPath = (p: string) => lib?.notes.find((n) => n.path === p)?.area || "";
@@ -1570,8 +1586,8 @@ function toast(msg: string) {
 }
 
 // ---- screens ---------------------------------------------------------------
-type Screen = "home" | "chapter" | "note" | "page" | "review" | "problems" | "problem";
-const SCREENS: Screen[] = ["home", "chapter", "note", "page", "review", "problems", "problem"];
+type Screen = "home" | "settings" | "chapter" | "note" | "page" | "review" | "problems" | "problem";
+const SCREENS: Screen[] = ["home", "settings", "chapter", "note", "page", "review", "problems", "problem"];
 const stack: Screen[] = [];
 
 function show(screen: Screen) {
@@ -1586,11 +1602,27 @@ export function studyIsOpen(): boolean {
   return stack.length > 0;
 }
 
-export async function openStudy() {
+/** Open a section of the app (src/nav.ts): Today, Notes, Listen, Review or Settings. */
+export async function openSection(s: Section | "settings") {
+  if (s === "settings") {
+    await openStudy(false);
+    return openSettings();
+  }
+  section = s;
+  tab = viewOf(s);
+  $<HTMLInputElement>("#study-q").value = "";
+  await openStudy();
+}
+/** Hide every Study screen (the Library tab is showing). */
+export function closeSections() {
+  closeStudy();
+}
+
+export async function openStudy(home = true) {
   if (!lib) await loadCachedLibrary();
   mergeNativePositions();
   stack.length = 0;
-  show("home");
+  if (home) show("home");
   renderHome();
   void (async () => {
     try {
@@ -1629,13 +1661,9 @@ export function studyBack(): boolean {
     sheet.hidden = true;
     return true;
   }
-  if (!stack.length) return false;
+  if (stack.length <= 1) return false; // a section's top: src/nav.ts decides (Today, then close the app)
   stack.pop();
   const prev = stack[stack.length - 1];
-  if (!prev) {
-    closeStudy();
-    return true;
-  }
   stack.pop();
   if (prev === "page") $<HTMLIFrameElement>("#study-page-frame").srcdoc = "";
   if (prev !== "problem") destroyEditor();
@@ -1690,8 +1718,15 @@ function paintProgress(id: string) {
 
 // ---- home ------------------------------------------------------------------
 function renderHome() {
-  for (const b of document.querySelectorAll<HTMLElement>("#study-tabs button"))
-    b.classList.toggle("on", b.dataset.tab === tab);
+  const sv = SECTION_VIEWS[section];
+  $("#study-home-title").textContent = sv.title;
+  $<HTMLInputElement>("#study-q").placeholder = sv.search;
+  const tabsEl = $("#study-tabs");
+  tabsEl.hidden = sv.views.length < 2;
+  tabsEl.innerHTML = sv.views
+    .map(([v, label]) => `<button class="chip ${v === tab ? "on" : ""}" data-view="${v}" role="tab" aria-selected="${v === tab}">${esc(v === "downloads" ? hereName().replace("on this", "On this") : label)}</button>`)
+    .join("");
+  $("#study-areas").hidden = section === "today";
   const body = $("#study-body");
   const q = $<HTMLInputElement>("#study-q").value.trim();
   $("#study-status").textContent = statusLine;
@@ -1709,17 +1744,74 @@ function renderHome() {
     : "";
   if (q) return renderSearch(body, q);
   const hub = as.find((a) => a.id === area)?.home;
-  const hubRow = hub && tab !== "downloads"
+  const hubRow = hub && tab !== "downloads" && tab !== "today"
     ? `<button class="st-row st-hub" data-note="${esc(hub)}"><span class="st-row-main"><span class="st-row-title">🏠 ${esc(lib.notes.find((n) => n.path === hub)?.title || hub)}</span><span class="st-row-sub">${esc(area)} home note</span></span></button>`
     : "";
-  if (tab === "chapters") renderChapters(body);
+  if (tab === "today") renderToday(body);
+  else if (tab === "practice") renderPractice(body);
+  else if (tab === "chapters") renderChapters(body);
   else if (tab === "notes") renderNotesTree(body);
   else if (tab === "review") renderDecks(body);
   else if (tab === "plan") renderPlan(body);
   else renderDownloads(body);
   if (hubRow) body.insertAdjacentHTML("afterbegin", hubRow);
+  // the Set up card lives on Today (renderToday) and in Settings → Sync, not in every section
+}
+
+// ---- Today: what to do next ---------------------------------------------------------------------------------
+async function renderToday(body: HTMLElement) {
+  const parts: string[] = [];
+  // continue reading: the last book opened in the Library
+  const books = (await listBooks().catch(() => [])).filter((b) => !b.evicted).sort((a, b) => (b.lastOpened || 0) - (a.lastOpened || 0));
+  const bk = books[0];
+  if (bk)
+    parts.push(`<button class="td-card" data-act="open-book" data-book="${esc(bk.id)}">
+      <span class="td-kicker">Continue reading</span><span class="td-title">${esc(bk.title)}</span>
+      <span class="td-sub">${Math.round((bk.progress || 0) * 100)}% read${bk.author ? ` · ${esc(bk.author)}` : ""}</span>
+      <span class="st-bar"><span style="width:${Math.round((bk.progress || 0) * 100)}%"></span></span></button>`);
+  // continue listening
+  const cur = st.track ? trackIndex.get(st.track) : undefined;
+  if (cur) {
+    const p = positions[cur.track.id];
+    const i = markAt(cur.track, p?.t || 0);
+    parts.push(`<button class="td-card" data-play="${cur.track.id}">
+      <span class="td-kicker">Continue listening</span><span class="td-title">${esc(cur.chapter.title)}</span>
+      <span class="td-sub">${i >= 0 ? esc(cur.track.marks[i].title) + " · " : ""}${esc(cur.track.voice)} · ${fmt(p?.t || 0)} / ${fmt(cur.track.duration)}</span>
+      <span class="st-bar"><span style="width:${Math.round(progressOf(cur.track) * 100)}%"></span></span></button>`);
+  }
+  // today's plan: the next chapter of each section of the dated plan
+  const dated = plans.find((p) => p.start != null && p.blockDays);
+  if (dated) {
+    const t = planToday(dated, itemDone, Date.now());
+    const items = t.sections.filter((x) => x.next).slice(0, 4);
+    if (items.length)
+      parts.push(`<div class="td-group"><div class="td-head"><span>Today's plan</span><button class="linkish" data-section="review" data-view="plan">Full plan</button></div>${items.map((x) => itemButton(x.next!)).join("")}</div>`);
+  }
+  // cards due
+  if (cards.length) {
+    const d = dueCount(cards);
+    parts.push(`<button class="td-card" data-section="review" data-view="review">
+      <span class="td-kicker">Review</span><span class="td-title">${d.due ? `${d.due} card${d.due === 1 ? "" : "s"} due` : d.fresh ? `${d.fresh} new card${d.fresh === 1 ? "" : "s"} to learn` : "All caught up"}</span>
+      <span class="td-sub">${d.due && d.fresh ? `${d.fresh} new · ` : ""}${cards.length} cards in all</span></button>`);
+  }
+  if (!parts.length) parts.push(`<p class="st-note">Open a book in Library, or a chapter in Listen, and it shows up here.</p>`);
+  body.innerHTML = parts.join("");
   const su = setupCard();
   if (su) body.insertAdjacentHTML("afterbegin", su);
+}
+
+// ---- Practice: every problem, by folder -------------------------------------------------------------------------
+function renderPractice(body: HTMLElement) {
+  if (!problems.length) {
+    body.innerHTML = `<p class="st-note">No practice problems in the vault (practice/problems).</p>`;
+    return;
+  }
+  const by = new Map<string, Problem[]>();
+  for (const p of problems) by.set(p.folder || "Other", [...(by.get(p.folder || "Other") || []), p]);
+  body.innerHTML = [...by]
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([f, ps]) => `<button class="st-row" data-practice-folder="${esc(f)}"><span class="st-row-main"><span class="st-row-title">${esc(f)}</span><span class="st-row-sub">${ps.length} problem${ps.length === 1 ? "" : "s"}</span></span><span class="st-chev" aria-hidden="true">›</span></button>`)
+    .join("");
 }
 
 /** A track's set (per-subtopic files) with its length and how much of it is heard. */
@@ -1791,11 +1883,11 @@ function renderNotesTree(body: HTMLElement) {
     else pages.push(p);
   }
   const crumbs = ["All", ...(notesFolder ? notesFolder.split("/") : [])];
-  let html = `<nav class="st-crumbs">${crumbs
+  let html = crumbs.length < 2 ? "" : `<nav class="st-crumbs">${crumbs
     .map((c, i) => `<button data-folder="${esc(crumbs.slice(1, i + 1).join("/"))}">${esc(c)}</button>`)
     .join("<span>›</span>")}</nav>`;
   for (const [f, n] of [...folders].sort((a, b) => a[0].localeCompare(b[0])))
-    html += `<button class="st-row" data-folder="${esc(prefix + f)}"><span class="st-row-main"><span class="st-row-title">📁 ${esc(f)}</span><span class="st-row-sub">${n} note${n === 1 ? "" : "s"}</span></span></button>`;
+    html += `<button class="st-row" data-folder="${esc(prefix + f)}"><span class="st-row-main"><span class="st-row-title">📁 ${esc(f)}</span><span class="st-row-sub">${n} note${n === 1 ? "" : "s"}</span></span><span class="st-chev" aria-hidden="true">›</span></button>`;
   for (const n of files.sort((a, b) => a.path.localeCompare(b.path)))
     html += `<button class="st-row" data-note="${esc(n.path)}"><span class="st-row-main"><span class="st-row-title">${esc(n.title)}</span><span class="st-row-sub">${esc(n.path.split("/").pop()!)}</span></span></button>`;
   for (const p of pages.sort((a, b) => a.path.localeCompare(b.path)))
@@ -1849,7 +1941,7 @@ function renderDecks(body: HTMLElement) {
     const dc = cs.filter((c) => c.deck === d);
     const k = dueCount(dc);
     const notes = new Set(dc.map((c) => c.note)).size;
-    html += `<button class="st-row" data-review="${esc(d)}"><span class="st-row-main"><span class="st-row-title">${esc(DECK_NAME(d))}</span><span class="st-row-sub">${dc.length} cards · ${notes} notes</span></span><span class="st-pct">${k.due ? `<b>${k.due}</b> due` : ""}${k.fresh ? ` ${k.fresh} new` : ""}</span></button>`;
+    html += `<button class="st-row" data-review="${esc(d)}"><span class="st-row-main"><span class="st-row-title">${esc(DECK_NAME(d))}</span><span class="st-row-sub">${dc.length} card${dc.length === 1 ? "" : "s"} · ${notes} note${notes === 1 ? "" : "s"}</span></span><span class="st-pct">${k.due ? `<b>${k.due}</b> due` : ""}${k.fresh ? ` ${k.fresh} new` : ""}</span></button>`;
   }
   body.innerHTML = html;
 }
@@ -2702,7 +2794,7 @@ function initFull() {
   });
 }
 
-const settingsOpen = () => !$("#study-sheet").hidden && $("#study-sheet-body").dataset.mode !== "voice";
+const settingsOpen = () => stack[stack.length - 1] === "settings";
 const voiceSheetOpen = () => !$("#study-sheet").hidden && $("#study-sheet-body").dataset.mode === "voice";
 
 // ---- voice and version, while listening ------------------------------------------------
@@ -2772,60 +2864,114 @@ async function switchTrack(c: Chapter, to: Track) {
   refresh();
 }
 
+// ---- Settings: one screen, seven groups --------------------------------------------------------------------------
+type Group = "sync" | "reading" | "notes" | "listening" | "storage" | "code" | "help";
+const GROUPS: { id: Group; title: string; sub: () => string }[] = [
+  { id: "sync", title: "Sync", sub: () => [vaultConf() ? "GitHub" : "", driveConnected() ? "Google Drive" : "", pairedDevices().length ? "Wi-Fi devices" : ""].filter(Boolean).join(" · ") || "GitHub, Google Drive, Wi-Fi devices" },
+  { id: "reading", title: "Reading", sub: () => "Theme, font, margins, read aloud" },
+  { id: "notes", title: "Notes", sub: () => "Fonts, colours, text size" },
+  { id: "listening", title: "Listening", sub: () => `Voice ${cfg.voice || "any"} · ${cfg.rate}× · downloads` },
+  { id: "storage", title: "Storage", sub: () => `${mb(Object.values(downloads).reduce((n, d) => n + (d?.size || 0), 0))} of ${mb(cfg.capMB * 1e6)} for audio` },
+  { id: "code", title: "Code", sub: () => `Time limit ${runLimit() / 1000} s${remoteConf() ? " · Mac runner" : ""}` },
+  { id: "help", title: "Help and about", sub: () => "Guide, library status" },
+];
+let settingsGroup: Group | null = null;
+
+/** Open Settings (a group, or the list of groups). */
+function openSettings(group: Group | null = null) {
+  settingsGroup = group;
+  if (stack[stack.length - 1] !== "settings") show("settings");
+  renderSettings();
+}
+// The handlers call openSheet() after a change: redraw whatever settings view is open.
 function openSheet() {
-  $("#study-sheet-body").dataset.mode = "settings";
-  $("#study-sheet-body").setAttribute("aria-label", "Study settings");
+  if (stack[stack.length - 1] === "settings") renderSettings();
+}
+
+function renderSettings() {
+  const g = GROUPS.find((x) => x.id === settingsGroup);
+  $("#study-settings-title").textContent = g ? g.title : "Settings";
+  const body = $("#study-settings-body");
+  if (!g) {
+    body.innerHTML = `<div class="set-list">${GROUPS.map(
+      (x) => `<button class="st-row" data-group="${x.id}"><span class="st-row-main"><span class="st-row-title">${esc(x.title)}</span><span class="st-row-sub">${esc(x.sub())}</span></span><span class="st-chev" aria-hidden="true">›</span></button>`,
+    ).join("")}</div>`;
+    return;
+  }
+  body.innerHTML = `<div class="set-group">${groupHtml(g.id)}</div>`;
+  if (g.id === "sync")
+    void wifiSection().then((h) => {
+      const box = document.getElementById("lan-section");
+      if (box) box.innerHTML = h;
+    });
+}
+
+function groupHtml(id: Group): string {
   const voices = lib ? [...new Set(lib.chapters.flatMap((c) => c.tracks.map((t) => t.voice)))].sort() : [];
-  $("#study-sheet-body").innerHTML = `
-    <div class="ss-title">Study settings</div>
-    <label class="st-label">Preferred voice</label>
-    <div class="chip-row st-wrap">${voices.map((v) => `<button class="chip ${v === cfg.voice ? "on" : ""}" data-setvoice="${esc(v)}">${esc(v)}</button>`).join("")}</div>
-    <label class="st-label">Keep ready: current chapter + next <b>${cfg.keepAhead}</b></label>
-    <input type="range" min="0" max="6" value="${cfg.keepAhead}" data-set="keepAhead">
-    <label class="st-label">Space for audio: <b>${mb(cfg.capMB * 1e6)}</b></label>
-    <input type="range" min="256" max="16384" step="256" value="${cfg.capMB}" data-set="capMB">
-    <label class="st-label">Remove finished / untouched files after <b>${cfg.evictDays}</b> days</label>
-    <input type="range" min="1" max="60" value="${cfg.evictDays}" data-set="evictDays">
-    <label class="st-check"><input type="checkbox" data-set="autoDownload" ${cfg.autoDownload ? "checked" : ""}> Download automatically</label>
-    <label class="st-check"><input type="checkbox" data-set="wifiOnly" ${cfg.wifiOnly ? "checked" : ""}> Only on Wi-Fi</label>
-    <label class="st-label">Notes from git (vault repository)</label>
-    <input class="st-input" id="vault-repo" placeholder="owner/repository" value="${esc(vaultConf()?.repo || suggestedRepo()?.repo || "")}" autocomplete="off" spellcheck="false">
-    <input class="st-input" id="vault-branch" placeholder="branch" value="${esc(vaultConf()?.branch || "main")}" autocomplete="off" spellcheck="false">
-    <input class="st-input" id="vault-token" type="password" placeholder="${vaultConf() ? "token saved — paste a new one to replace" : "GitHub token (Contents: read-only)"}" autocomplete="off">
+  if (id === "sync")
+    return `
+    <h3 class="set-h">Notes from git</h3>
+    <input class="st-input" id="vault-repo" placeholder="owner/repository" value="${esc(vaultConf()?.repo || suggestedRepo()?.repo || "")}" autocomplete="off" spellcheck="false" aria-label="Repository">
+    <input class="st-input" id="vault-branch" placeholder="branch" value="${esc(vaultConf()?.branch || "main")}" autocomplete="off" spellcheck="false" aria-label="Branch">
+    <input class="st-input" id="vault-token" type="password" placeholder="${vaultConf() ? "token saved — paste a new one to replace" : "GitHub token (Contents: read and write)"}" autocomplete="off" aria-label="GitHub token">
     <div class="st-actions">
       <button class="open-btn" data-act="vault-save">Save and sync</button>
       ${vaultConf() ? `<button class="open-btn ghost" data-act="vault-forget">Forget repository</button>` : ""}
     </div>
-    <p class="st-note">Audio and PDFs still come from Google Drive.</p>
-    <label class="st-label">Progress (plan ticks, listening, card reviews)</label>
+    <h3 class="set-h">Progress</h3>
     <input class="st-input" id="progress-device" placeholder="device name" value="${esc(cleanDevice(deviceName()))}" autocomplete="off" spellcheck="false" aria-label="Device name">
     <label class="st-check"><input type="checkbox" data-act="progress-toggle" ${progressOn() ? "checked" : ""} ${vaultConf() ? "" : "disabled"}> Save progress to git as <code>${esc(progressFolder())}/${esc(cleanDevice(deviceName()))}.md</code></label>
-    <p class="st-note">Needs a token with Contents: <b>Read and write</b>. Reader writes only that one file. ${esc(progressLine())}</p>
+    <p class="st-note">${esc(progressLine())}</p>
     ${progressOn() ? `<div class="st-actions"><button class="open-btn ghost" data-act="progress-save">Save progress now</button></div>` : ""}
-    <label class="st-label">Notes</label>
-    <div class="nl-set"><span>Text</span><div class="chip-row st-wrap">${NOTE_FONTS.map((f) => `<button class="chip ${noteLook().font === f.key ? "on" : ""}" data-notefont="${esc(f.key)}" style="font-family:${esc(f.stack)}">${esc(f.label)}</button>`).join("")}</div></div>
-    <div class="nl-set"><span>Code</span><div class="chip-row st-wrap">${CODE_FONTS.map((f) => `<button class="chip ${noteLook().code === f.key ? "on" : ""}" data-codefont="${esc(f.key)}">${esc(f.label)}</button>`).join("")}</div></div>
-    <div class="nl-set"><span>Colours</span><div class="chip-row st-wrap">${SCHEMES.map((x) => `<button class="chip nl-swatch" data-scheme="${x.id}" data-sw="${x.id}" ${noteLook().scheme === x.id ? 'aria-pressed="true"' : ""}>${esc(x.label)}</button>`).join("")}</div></div>
-    <div class="nl-set"><span>Size</span><div class="chip-row"><button class="chip" data-notesize="-1" aria-label="Smaller text">A−</button><span class="nl-size">${noteLook().size}px</span><button class="chip" data-notesize="1" aria-label="Larger text">A+</button></div></div>
-    <div id="lan-section"></div>
-    <label class="st-label">Running code</label>
-    <p class="st-note">Python and JavaScript run on this device. Time limit per run:</p>
-    <div class="chip-row st-wrap">${[5, 10, 30].map((n) => `<button class="chip ${runLimit() === n * 1000 ? "on" : ""}" data-runlimit="${n}">${n} s</button>`).join("")}</div>
-    <p class="st-note">Java and Rust run on the Mac runner (same Wi-Fi). Start it with a token, see the practice README.</p>
-    <input class="st-input" id="runner-url" placeholder="http://<Mac address>:8778" value="${esc(remoteConf()?.url || "")}" autocomplete="off" spellcheck="false" aria-label="Mac runner address">
-    <input class="st-input" id="runner-token" type="password" placeholder="${remoteConf() ? "token saved — paste a new one to replace" : "runner token"}" autocomplete="off" aria-label="Mac runner token">
-    <div class="st-actions"><button class="open-btn ghost" data-act="runner-test">Save and test</button>${remoteConf() ? `<button class="open-btn ghost" data-act="runner-forget">Forget runner</button>` : ""}</div>
+    <h3 class="set-h">Google Drive</h3>
+    <p class="st-note">Audio, PDFs and books come from Drive. ${driveConnected() ? (hasAppDataAccess() ? "Shares git and settings with your other devices." : "Reconnect once to share git and settings with your other devices.") : ""}</p>
     <div class="st-actions">
       <button class="open-btn" data-act="refresh">${vaultConf() ? "Sync now" : "Reload library from Drive"}</button>
       <button class="open-btn ghost" data-act="connect">${driveConnected() ? "Reconnect Drive" : "Connect Drive"}</button>
-      <label class="open-btn ghost">Load library file…<input type="file" accept=".gz,.json" data-act="file" hidden></label>
+      <button class="open-btn ghost" data-act="book-sync">Book sync</button>
     </div>
-    <p class="st-note">${lib ? `${lib.version === 2 ? "Synced" : "Library built"} ${new Date(lib.built * 1000).toLocaleString()} · ${lib.chapters.length} chapters · ${lib.notes.length} notes` : "No library loaded."}</p>`;
-  $("#study-sheet").hidden = false;
-  void wifiSection().then((h) => {
-    const box = document.getElementById("lan-section");
-    if (box) box.innerHTML = h;
-  });
+    <div id="lan-section"></div>`;
+  if (id === "reading")
+    return `<p class="st-note">How books look while you read them: theme, font, size, margins, page or scroll, read aloud.</p>
+    <div class="st-actions"><button class="open-btn" data-act="reading-settings">Open reading settings</button></div>`;
+  if (id === "notes")
+    return `
+    <div class="nl-set"><span>Text</span><div class="chip-row st-wrap">${NOTE_FONTS.map((f) => `<button class="chip ${noteLook().font === f.key ? "on" : ""}" data-notefont="${esc(f.key)}" style="font-family:${esc(f.stack)}">${esc(f.label)}</button>`).join("")}</div></div>
+    <div class="nl-set"><span>Code</span><div class="chip-row st-wrap">${CODE_FONTS.map((f) => `<button class="chip ${noteLook().code === f.key ? "on" : ""}" data-codefont="${esc(f.key)}">${esc(f.label)}</button>`).join("")}</div></div>
+    <div class="nl-set"><span>Colours</span><div class="chip-row st-wrap">${SCHEMES.map((x) => `<button class="chip nl-swatch" data-scheme="${x.id}" data-sw="${x.id}" ${noteLook().scheme === x.id ? 'aria-pressed="true"' : ""}>${esc(x.label)}</button>`).join("")}</div></div>
+    <div class="nl-set"><span>Size</span><div class="chip-row"><button class="chip" data-notesize="-1" aria-label="Smaller text">A−</button><span class="nl-size">${noteLook().size}px</span><button class="chip" data-notesize="1" aria-label="Larger text">A+</button></div></div>`;
+  if (id === "listening")
+    return `
+    <h3 class="set-h">Preferred voice</h3>
+    <div class="chip-row st-wrap">${voices.map((v) => `<button class="chip ${v === cfg.voice ? "on" : ""}" data-setvoice="${esc(v)}">${esc(v)}</button>`).join("") || `<span class="st-note">No audio in the library yet.</span>`}</div>
+    <h3 class="set-h">Downloads</h3>
+    <label class="st-label">Keep ready: current chapter + next <b>${cfg.keepAhead}</b></label>
+    <input type="range" min="0" max="6" value="${cfg.keepAhead}" data-set="keepAhead" aria-label="Chapters to keep ready">
+    <label class="st-check"><input type="checkbox" data-set="autoDownload" ${cfg.autoDownload ? "checked" : ""}> Download automatically</label>
+    <label class="st-check"><input type="checkbox" data-set="wifiOnly" ${cfg.wifiOnly ? "checked" : ""}> Only on Wi-Fi</label>`;
+  if (id === "storage")
+    return `
+    <label class="st-label">Space for audio: <b>${mb(cfg.capMB * 1e6)}</b></label>
+    <input type="range" min="256" max="16384" step="256" value="${cfg.capMB}" data-set="capMB" aria-label="Space for audio">
+    <label class="st-label">Remove finished or untouched files after <b>${cfg.evictDays}</b> days</label>
+    <input type="range" min="1" max="60" value="${cfg.evictDays}" data-set="evictDays" aria-label="Days before cleanup">
+    <div class="st-actions"><button class="open-btn ghost" data-section="listen" data-view="downloads">See files ${esc(hereName())}</button></div>`;
+  if (id === "code")
+    return `
+    <h3 class="set-h">Time limit per run</h3>
+    <p class="st-note">Python and JavaScript run on this device.</p>
+    <div class="chip-row st-wrap">${[5, 10, 30].map((n) => `<button class="chip ${runLimit() === n * 1000 ? "on" : ""}" data-runlimit="${n}">${n} s</button>`).join("")}</div>
+    <h3 class="set-h">Mac runner</h3>
+    <p class="st-note">Java and Rust run on the Mac runner (same Wi-Fi). Start it with a token, see the practice README.</p>
+    <input class="st-input" id="runner-url" placeholder="http://<Mac address>:8778" value="${esc(remoteConf()?.url || "")}" autocomplete="off" spellcheck="false" aria-label="Mac runner address">
+    <input class="st-input" id="runner-token" type="password" placeholder="${remoteConf() ? "token saved — paste a new one to replace" : "runner token"}" autocomplete="off" aria-label="Mac runner token">
+    <div class="st-actions"><button class="open-btn ghost" data-act="runner-test">Save and test</button>${remoteConf() ? `<button class="open-btn ghost" data-act="runner-forget">Forget runner</button>` : ""}</div>`;
+  return `
+    <p class="st-note">${lib ? `${lib.version === 2 ? "Synced" : "Library built"} ${new Date(lib.built * 1000).toLocaleString()} · ${lib.chapters.length} chapters · ${lib.notes.length} notes` : "No library loaded."}</p>
+    <div class="st-actions">
+      <button class="open-btn" data-act="open-help">Open the guide</button>
+      <label class="open-btn ghost">Load library file…<input type="file" accept=".gz,.json" data-act="file" hidden></label>
+    </div>`;
 }
 
 // ---- events ---------------------------------------------------------------------------
@@ -2844,10 +2990,26 @@ async function connect() {
 
 async function onClick(e: MouseEvent) {
   const el = (e.target as HTMLElement).closest<HTMLElement>(
-    "[data-act],[data-notefont],[data-codefont],[data-scheme],[data-notesize],[data-outline],[data-problem],[data-runlang],[data-runlimit],[data-tick],[data-plan-block],[data-area],[data-review],[data-grade],.mmd,[data-chapter],[data-note],[data-page],[data-folder],[data-play],[data-get],[data-rm],[data-seek],[data-sidnote],[data-pick],[data-upnext],[data-setvoice],a.wl",
+    "[data-group],[data-section],[data-view],[data-practice-folder],[data-act],[data-notefont],[data-codefont],[data-scheme],[data-notesize],[data-outline],[data-problem],[data-runlang],[data-runlimit],[data-tick],[data-plan-block],[data-area],[data-review],[data-grade],.mmd,[data-chapter],[data-note],[data-page],[data-folder],[data-play],[data-get],[data-rm],[data-seek],[data-sidnote],[data-pick],[data-upnext],[data-setvoice],a.wl",
   );
   if (!el) return;
   const d = el.dataset;
+  if (d.group) return openSettings(d.group as Group);
+  if (d.section) {
+    // a card or button that leads to another section (and a view in it)
+    if (d.view) localStorage.setItem(`study:view:${d.section}`, d.view);
+    return goTab(d.section as Section);
+  }
+  if (d.view) {
+    tab = d.view as View;
+    localStorage.setItem(`study:view:${section}`, tab);
+    $<HTMLInputElement>("#study-q").value = "";
+    return renderHome();
+  }
+  if (d.practiceFolder) return openProblems(d.practiceFolder, problems.filter((p) => (p.folder || "Other") === d.practiceFolder));
+  if (d.act === "open-book" && d.book) return void window.dispatchEvent(new CustomEvent("reader-open-book", { detail: d.book }));
+  if (d.act === "reading-settings" || d.act === "book-sync" || d.act === "open-help")
+    return void window.dispatchEvent(new CustomEvent("reader-ui", { detail: d.act }));
   if (el.matches("a.wl")) {
     e.preventDefault();
     if (!d.note && d.h) {
@@ -3179,7 +3341,8 @@ export function initStudy() {
   });
   for (const id of ["#study-back", "#study-chapter-back", "#study-note-back", "#study-page-back", "#study-review-back", "#study-problems-back", "#study-problem-back"])
     $(id).addEventListener("click", () => studyBack());
-  $("#study-gear").addEventListener("click", openSheet);
+  $("#study-gear").addEventListener("click", () => goTab("settings"));
+  $("#study-settings-back").addEventListener("click", () => (settingsGroup ? openSettings(null) : goTab("today")));
   $("#study-sheet").addEventListener("click", (e) => {
     if (e.target === $("#study-sheet")) $("#study-sheet").hidden = true;
   });

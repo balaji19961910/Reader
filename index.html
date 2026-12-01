@@ -45,8 +45,19 @@
       <span id="progress-label">—</span>
     </footer>
 
+    <!-- App sections: a tab bar on phones, a sidebar on wide windows (src/nav.ts) -->
+    <nav id="app-tabs" aria-label="Sections">
+      <div class="tab-brand">Reader</div>
+      <button class="tab-btn" data-navtab="today" aria-label="Today"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3 2 12h3v8h6v-6h2v6h6v-8h3L12 3z"/></svg><span>Today</span></button>
+      <button class="tab-btn" data-navtab="library" aria-label="Library"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M4 6H2v14a2 2 0 0 0 2 2h14v-2H4V6zm16-4H8a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2zm-1 9H9V9h10v2zm-4 4H9v-2h6v2zm4-8H9V5h10v2z"/></svg><span>Library</span></button>
+      <button class="tab-btn" data-navtab="notes" aria-label="Notes"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"/></svg><span>Notes</span></button>
+      <button class="tab-btn" data-navtab="listen" aria-label="Listen"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3a9 9 0 0 0-9 9v7a2 2 0 0 0 2 2h2v-8H5v-1a7 7 0 0 1 14 0v1h-2v8h2a2 2 0 0 0 2-2v-7a9 9 0 0 0-9-9z"/></svg><span>Listen</span></button>
+      <button class="tab-btn" data-navtab="review" aria-label="Review"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M21 3H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm0 14H7V5h14v12zM3 7H1v14a2 2 0 0 0 2 2h14v-2H3V7zm13.5-2.5-5 5L9 7l-1.5 1.5 4 4 6.5-6.5z"/></svg><span>Review</span></button>
+      <button class="tab-btn" data-navtab="settings" aria-label="Settings"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M19.14 12.94a7.07 7.07 0 0 0 0-1.88l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7 7 0 0 0-1.63-.94l-.36-2.54A.5.5 0 0 0 13.9 2h-3.8a.5.5 0 0 0-.49.42l-.36 2.54c-.59.24-1.13.56-1.63.94l-2.39-.96a.5.5 0 0 0-.6.22L2.71 8.48a.5.5 0 0 0 .12.64l2.03 1.58a7.07 7.07 0 0 0 0 1.88l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32c.13.22.39.3.6.22l2.39-.96c.5.38 1.04.7 1.63.94l.36 2.54c.05.24.25.42.49.42h3.8c.24 0 .45-.18.49-.42l.36-2.54c.59-.24 1.13-.56 1.63-.94l2.39.96c.22.08.47 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58zM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7z"/></svg><span>Settings</span></button>
+    </nav>
+
     <!-- Library overlay -->
-    <section id="library" class="overlay open">
+    <section id="library" class="overlay">
       <div class="overlay-head">
         <h2>Library</h2>
         <div class="lib-head-actions">
@@ -397,20 +408,22 @@
       <section id="study-home" class="st-screen">
         <div class="overlay-head">
           <button id="study-back" class="icon-btn" title="Back"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20z"/></svg></button>
-          <h2>Study</h2>
-          <button id="study-gear" class="icon-btn" title="Study settings"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M19.14 12.94a7.07 7.07 0 0 0 0-1.88l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7 7 0 0 0-1.63-.94l-.36-2.54A.5.5 0 0 0 13.9 2h-3.8a.5.5 0 0 0-.49.42l-.36 2.54c-.59.24-1.13.56-1.63.94l-2.39-.96a.5.5 0 0 0-.6.22L2.71 8.48a.5.5 0 0 0 .12.64l2.03 1.58a7.07 7.07 0 0 0 0 1.88l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32c.13.22.39.3.6.22l2.39-.96c.5.38 1.04.7 1.63.94l.36 2.54c.05.24.25.42.49.42h3.8c.24 0 .45-.18.49-.42l.36-2.54c.59-.24 1.13-.56 1.63-.94l2.39.96c.22.08.47 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58zM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7z"/></svg></button>
+          <h2 id="study-home-title">Study</h2>
+          <button id="study-gear" class="icon-btn" title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M19.14 12.94a7.07 7.07 0 0 0 0-1.88l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7 7 0 0 0-1.63-.94l-.36-2.54A.5.5 0 0 0 13.9 2h-3.8a.5.5 0 0 0-.49.42l-.36 2.54c-.59.24-1.13.56-1.63.94l-2.39-.96a.5.5 0 0 0-.6.22L2.71 8.48a.5.5 0 0 0 .12.64l2.03 1.58a7.07 7.07 0 0 0 0 1.88l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32c.13.22.39.3.6.22l2.39-.96c.5.38 1.04.7 1.63.94l.36 2.54c.05.24.25.42.49.42h3.8c.24 0 .45-.18.49-.42l.36-2.54c.59-.24 1.13-.56 1.63-.94l2.39.96c.22.08.47 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58zM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7z"/></svg></button>
         </div>
         <input id="study-q" class="search-input" type="search" placeholder="Search notes, chapters, IDs (pol2-06)…" />
+        <div id="study-tabs" class="chip-row" role="tablist"></div>
         <div id="study-areas" class="chip-row st-areas"></div>
-        <div id="study-tabs" class="chip-row">
-          <button class="chip" data-tab="plan">Plan</button>
-          <button class="chip" data-tab="chapters">Chapters</button>
-          <button class="chip" data-tab="notes">Notes</button>
-          <button class="chip" data-tab="review">Review</button>
-          <button class="chip" data-tab="downloads">On phone</button>
-        </div>
         <p id="study-status" class="st-note"></p>
         <div id="study-body" class="st-body"></div>
+      </section>
+      <section id="study-settings" class="st-screen">
+        <div class="overlay-head">
+          <button id="study-settings-back" class="icon-btn" title="Back" aria-label="Back"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20z"/></svg></button>
+          <h2 id="study-settings-title">Settings</h2>
+          <span class="icon-btn" aria-hidden="true"></span>
+        </div>
+        <div id="study-settings-body" class="st-body"></div>
       </section>
       <section id="study-chapter" class="st-screen">
         <div class="overlay-head">

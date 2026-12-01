@@ -2063,3 +2063,180 @@ body[data-theme="dark"] #study-root[data-notescheme="auto"], body[data-theme="bl
 .dl-done { --ok: #15803d; color: var(--ok); background: color-mix(in srgb, var(--ok) 12%, transparent); border: 1px solid color-mix(in srgb, var(--ok) 35%, transparent); }
 body:is([data-theme="dark"], [data-theme="nord"], [data-theme="solarizeddark"]) .dl-live { --dl: #60a5fa; }
 body:is([data-theme="dark"], [data-theme="nord"], [data-theme="solarizeddark"]) .dl-done { --ok: #4ade80; }
+
+/* =====================================================================================================================
+   App shell (src/nav.ts): five sections of equal weight. Phones: a tab bar at the bottom. Wide windows (the Mac):
+   a sidebar on the left. Reading a book (body.reading) is full screen.
+   One layout system for every section: 16 px gutters, a 56 px header (title left, actions right), filter chips,
+   then a list of rows. Detail screens slide in over the content, with a back arrow; the tabs stay.
+   ===================================================================================================================== */
+:root {
+  --tab-h: 58px;
+  --nav-w: 0px;
+  --gutter: 16px;
+  --safe-b: env(safe-area-inset-bottom, 0px);
+}
+@media (min-width: 900px) {
+  :root { --tab-h: 0px; --nav-w: 220px; }
+}
+body.reading { --tab-h: 0px; --nav-w: 0px; }
+
+#app-tabs {
+  position: fixed;
+  z-index: 36;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: calc(var(--tab-h) + var(--safe-b));
+  padding-bottom: var(--safe-b);
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  background: var(--chrome-bg);
+  color: var(--chrome-fg);
+  border-top: 1px solid var(--chrome-border);
+}
+body.reading #app-tabs { display: none; }
+.tab-brand { display: none; }
+.tab-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  background: none;
+  border: 0;
+  color: color-mix(in srgb, var(--chrome-fg) 62%, transparent);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  padding: 0;
+  min-width: 0;
+}
+.tab-btn svg { width: 24px; height: 24px; }
+.tab-btn.on { color: var(--accent, #2563eb); }
+.tab-btn[data-navtab="settings"] { display: none; } /* phones: Settings is the gear in each header */
+
+@media (min-width: 900px) {
+  #app-tabs {
+    top: 0;
+    right: auto;
+    width: var(--nav-w);
+    height: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: calc(14px + env(safe-area-inset-top, 0px)) 12px 16px;
+    border-top: 0;
+    border-right: 1px solid var(--chrome-border);
+  }
+  .tab-brand { display: block; font-size: 17px; font-weight: 650; padding: 6px 10px 16px; letter-spacing: 0.01em; }
+  .tab-btn {
+    flex-direction: row;
+    justify-content: flex-start;
+    gap: 12px;
+    height: 40px;
+    padding: 0 10px;
+    border-radius: 8px;
+    font-size: 14px;
+    color: var(--chrome-fg);
+  }
+  .tab-btn svg { width: 20px; height: 20px; opacity: 0.8; }
+  .tab-btn:hover { background: color-mix(in srgb, var(--chrome-fg) 7%, transparent); }
+  .tab-btn.on { background: color-mix(in srgb, var(--accent, #2563eb) 13%, transparent); color: var(--accent, #2563eb); }
+  .tab-btn.on svg { opacity: 1; }
+  .tab-btn[data-navtab="settings"] { display: flex; margin-top: auto; }
+  #study-gear { display: none; } /* the sidebar has Settings */
+}
+
+/* sections and their detail screens sit beside the sidebar and above the tab bar */
+#library,
+.st-screen {
+  left: var(--nav-w) !important;
+  bottom: calc(var(--tab-h) + var(--safe-b)) !important;
+}
+body:not(.reading) #library,
+body:not(.reading) .st-screen { padding-bottom: 0; }
+#study-player { left: calc(var(--nav-w) + 8px); bottom: calc(var(--tab-h) + var(--safe-b) + 8px); }
+@media (min-width: 900px) { #study-player { right: 8px; max-width: 760px; margin: 0 auto; } }
+#study-toast { bottom: calc(var(--tab-h) + var(--safe-b) + 130px); }
+#scrim { left: var(--nav-w); }
+
+/* one header everywhere: 56 px, title left, actions right */
+#library > .overlay-head,
+.st-screen > .overlay-head {
+  min-height: 56px;
+  margin: 0 0 8px;
+  gap: 8px;
+}
+#library > .overlay-head h2,
+.st-screen > .overlay-head h2 { font-size: 22px; font-weight: 650; letter-spacing: -0.01em; margin: 0; flex: 1; min-width: 0; text-align: left; }
+#study-home > .overlay-head #study-back { display: none; } /* a section's top: the tabs are the way out */
+#study-home > .overlay-head h2, #library > .overlay-head h2 { padding-left: 2px; }
+
+/* the Library header keeps one action (Open book); Study, Sync and Help moved to tabs and Settings */
+#btn-study, #btn-sync, #btn-help { display: none !important; }
+
+/* filters: one row of chips under the search box, same height everywhere */
+#study-q { margin-bottom: 10px; }
+#study-areas, #study-tabs { margin-bottom: 8px; }
+#study-areas[hidden], #study-tabs[hidden] { display: none; }
+#study-areas .chip, #study-tabs .chip, .lib-bar .lib-newfolder {
+  flex: 0 0 auto; width: auto; min-width: 0; padding: 7px 14px; border-radius: 999px; line-height: 1.2; font-size: 13px;
+}
+#study-tabs { display: flex; flex-wrap: nowrap; overflow-x: auto; border: 0; border-radius: 0; gap: 8px; scrollbar-width: none; }
+#study-tabs::-webkit-scrollbar { display: none; }
+#study-tabs .chip { border: 1px solid var(--chrome-border); border-left: 1px solid var(--chrome-border); }
+#study-tabs .chip.on { background: color-mix(in srgb, var(--accent) 12%, transparent); border-color: var(--accent); }
+
+/* rows: one list style (title, one line under it, value or chevron on the right) */
+.st-row { min-height: 56px; padding: 10px 2px; }
+.st-row-title { font-weight: 600; }
+.st-chev { opacity: 0.45; font-size: 20px; padding: 0 4px; }
+.st-body { padding-bottom: 96px; }
+
+/* Today */
+.td-card {
+  display: flex; flex-direction: column; align-items: stretch; gap: 3px; width: 100%; text-align: left; cursor: pointer;
+  background: color-mix(in srgb, var(--chrome-fg) 4%, transparent); border: 1px solid var(--chrome-border);
+  border-radius: 12px; padding: 14px 16px; margin: 0 0 12px; color: inherit; font: inherit;
+}
+.td-card:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--chrome-border)); }
+.td-kicker { font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; opacity: 0.6; }
+.td-title { font-size: 17px; font-weight: 650; line-height: 1.3; }
+.td-sub { font-size: 13px; opacity: 0.75; }
+.td-card .st-bar { margin-top: 8px; }
+.td-group { border: 1px solid var(--chrome-border); border-radius: 12px; padding: 12px 16px 6px; margin: 0 0 12px; }
+.td-head { display: flex; justify-content: space-between; align-items: baseline; font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; opacity: 0.85; margin-bottom: 4px; }
+.td-head .linkish { text-transform: none; letter-spacing: 0; font-weight: 500; }
+.td-foot { font-size: 12px; opacity: 0.6; margin-top: 4px; }
+
+/* Settings */
+.set-list .st-row { padding-left: 2px; }
+.set-group { display: flex; flex-direction: column; gap: 10px; padding-bottom: 24px; }
+.set-group .set-h { font-size: 13px; font-weight: 650; text-transform: uppercase; letter-spacing: 0.04em; opacity: 0.7; margin: 14px 0 0; }
+.set-group .set-h:first-child { margin-top: 4px; }
+.set-group .st-input { margin: 0; }
+.set-group .st-actions { margin: 2px 0; }
+
+/* wide windows: the content gets a readable width */
+@media (min-width: 900px) {
+  #study-home > *, #study-settings > *, #library > * { max-width: 980px; width: 100%; margin-left: auto; margin-right: auto; }
+  #library, .st-screen { padding-left: 28px !important; padding-right: 28px !important; }
+}
+
+/* views of a section: an underlined tab row (Chapters | On this phone); filters stay pills (All | UPSC | FAANG) */
+#study-tabs { gap: 0; border-bottom: 1px solid var(--chrome-border); margin: 0 0 12px; }
+#study-tabs .chip,
+#study-tabs .chip.on {
+  border: 0 !important; border-radius: 0; background: none !important; padding: 10px 14px 9px; font-size: 14px; font-weight: 500;
+  color: color-mix(in srgb, var(--chrome-fg) 65%, transparent); border-bottom: 2px solid transparent !important; margin-bottom: -1px;
+}
+#study-tabs .chip.on { color: var(--accent); border-bottom-color: var(--accent) !important; font-weight: 600; }
+
+/* book panels opened from Settings or a section (Reading, Help, Details) come above the section screens */
+#settings.open, #help.open, #details.open, #codeview.open { z-index: 40; }
+body:has(#settings.open, #help.open, #details.open) #scrim.show { z-index: 39; }
+/* every open sheet (open book, book sync, speed, queue, voice…) comes above the sections and the full player */
+.sheet-backdrop:not([hidden]) { z-index: 42 !important; }
+.ctx-menu:not([hidden]), #sel-popup:not([hidden]) { z-index: 43; }

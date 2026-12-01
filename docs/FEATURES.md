@@ -240,3 +240,18 @@ reading positions, bookmarks, highlights, review schedules and settings stay on 
   version switches land in the file of the same subtopic. `build_library.py` sets `sid` from the file name
   (`12 pol1-07 … - spoken.m4b`) and calls the kind "… (per subtopic)". Limit: on Android with the screen off the next
   file starts when the app wakes; a native queue in StudyService would make it gapless.
+
+## New structure: five sections and one Settings (1 Dec 2026)
+
+- **Sections** (`src/nav.ts`): Today · Library · Notes · Listen · Review, equal weight, as a bottom tab bar on phones and a
+  left sidebar at ≥ 900 px (the Mac), plus Settings. The app opens on the last section (Today at first), not inside
+  the last book; Today's *Continue reading* is one tap back into it.
+- **Same frame everywhere:** a 56 px header (title left, ⚙ right), search, view tabs (underlined: Chapters | On this
+  device; Cards | Practice | Plan), filter pills (All | UPSC | FAANG), then rows (title, one line under it, value or ›).
+  16 px gutters; content limited to 980 px on wide windows. Detail screens slide in with a back arrow; tabs stay.
+- **Library = books only.** Study, Sync and Help left its header (tabs and Settings now). No breadcrumb at the top.
+- **Settings:** Sync (GitHub, progress, Drive, book sync, Wi-Fi devices) · Reading (opens the in-book panel) · Notes ·
+  Listening · Storage · Code · Help and about — replacing the long Study ⚙ sheet.
+- Layering fixed: sheets and menus come above every section; the dimming layer no longer covers the Library.
+- Checked at 375 px and 1280 px: every section, view and Settings group, button text centred (measured), back from any
+  section top goes to Today.

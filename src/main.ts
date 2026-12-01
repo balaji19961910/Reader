@@ -57,7 +57,8 @@ import {
   type SyncItem,
 } from "./cloud";
 import { registerGoogleDrive } from "./gdrive";
-import { initStudy, openStudy, studyBack } from "./study";
+import { closeSections, initStudy, openSection, studyBack } from "./study";
+import { goTab, initNav, isReading, navBack, setReading } from "./nav";
 import {
   destroyCode,
   getCode,
@@ -2501,6 +2502,7 @@ async function openBook(record: BookRecord) {
   await loadAudioMap();
   await setLastOpened(record.id);
   closeOverlays();
+  setReading(true); // full screen: no tabs until the book is closed
   acquireWake();
   applyChromeMode();
 }
@@ -2595,6 +2597,7 @@ function openTextFile(fileName: string, text: string, bookId: string | null) {
   $("#cv-title").textContent = fileName;
   $("#cv-toggle").hidden = cvKind === "code"; // only md/html get a rendered view
   $("#cv-save").hidden = false;
+  setReading(true);
   openOverlay(codeviewEl);
   renderCodeView();
 }
@@ -3123,7 +3126,8 @@ function wireLibraryClipboard() {
 function renderCrumbs() {
   const nav = $("#lib-crumbs");
   const parts = currentFolder ? currentFolder.split("/") : [];
-  const crumbs = [`<button class="crumb" data-path="">Library</button>`];
+  // at the top the header already says "Library": the trail shows only inside a folder
+  const crumbs = parts.length ? [`<button class="crumb" data-path="">Library</button>`] : [];
   let acc = "";
   for (const p of parts) {
     acc = acc ? `${acc}/${p}` : p;
@@ -3762,10 +3766,13 @@ function openOverlay(el: HTMLElement) {
   for (const o of ALL_OVERLAYS) o.classList.toggle("open", o === el);
   scrim.classList.add("show");
 }
-const openLibrary = () => {
+// The Library is a section of the app (src/nav.ts): opening it goes through the tabs.
+const showLibraryView = () => {
   openOverlay(libraryEl);
+  scrim.classList.remove("show"); // the Library is a section, not a panel over the book: nothing to dim
   void refreshLibrary();
 };
+const openLibrary = () => goTab("library");
 const openSettings = () => openOverlay(settingsEl);
 
 // In-app user guide. Content adapts to the platform (desktop / Android / iOS / web).
@@ -3952,8 +3959,10 @@ function handleBack(): boolean {
       refreshLibrary();
       return true;
     }
-    return false; // at the library root — nothing to go back to
+    return navBack(); // at the library root: back to Today, or let the app close
   }
+  // at a section's top (not reading): back goes to Today, then lets the app close
+  if (!isReading()) return navBack();
   // reading a book with no overlay open → back to the library
   openLibrary();
   return true;
@@ -4517,7 +4526,29 @@ function wireUi() {
   wireSync();
   wireCodeView();
   initStudy();
-  $("#btn-study").addEventListener("click", () => void openStudy());
+  // sections: Today, Library, Notes, Listen, Review, Settings (src/nav.ts)
+  initNav(
+    {
+      showLibrary: showLibraryView,
+      hideLibrary: () => {
+        libraryEl.classList.remove("open");
+        scrim.classList.remove("show");
+      },
+      openSection: (t) => openSection(t),
+      closeSections,
+    },
+  ); // opens the last section at once (no Library flash); a file opened with the app switches to reading
+
+  window.addEventListener("reader-open-book", async (e) => {
+    const rec = await getBook(String((e as CustomEvent).detail));
+    if (rec) await openBook(rec);
+  });
+  window.addEventListener("reader-ui", (e) => {
+    const what = String((e as CustomEvent).detail);
+    if (what === "reading-settings") openSettings();
+    else if (what === "book-sync") openSyncSheet();
+    else if (what === "open-help") openHelp();
+  });
   // a study track started → stop the book's audiobook / read-aloud
   window.addEventListener("study-play", () => {
     stopAudio();
@@ -4768,16 +4799,8 @@ async function boot() {
     return;
   }
 
-  // otherwise auto-open the last read book
-  const lastId = await getLastOpened();
-  if (lastId) {
-    const rec = await getBook(lastId);
-    if (rec) {
-      await openBook(rec);
-      return;
-    }
-  }
-  openLibrary();
+  // otherwise stay on the section initNav opened (the last one, Today by default); Today offers "Continue reading"
+  void getLastOpened;
 }
 
 boot();

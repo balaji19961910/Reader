@@ -507,9 +507,10 @@
           </div>
           <form id="sf-goto" class="sf-goto" hidden>
             <label for="sf-goto-input">Go to</label>
-            <input id="sf-goto-input" inputmode="numeric" autocomplete="off" placeholder="h:mm:ss" />
+            <input id="sf-goto-input" inputmode="decimal" autocomplete="off" placeholder="1.02.33" aria-describedby="sf-goto-hint" />
             <button class="open-btn" type="submit">Go</button>
             <button class="open-btn ghost" type="button" id="sf-goto-cancel">Cancel</button>
+            <small id="sf-goto-hint" class="sf-hint">1.02.33 = 1 h 2 min 33 s · 62.33 = 62 min 33 s · 62 = 62 min (. , or : between)</small>
           </form>
 
           <div class="sf-controls">

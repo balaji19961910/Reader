@@ -2034,3 +2034,4 @@ body[data-theme="dark"] #study-root[data-notescheme="auto"], body[data-theme="bl
 #study-tabs .chip:first-child { border-left: 0; }
 #study-tabs .chip.on { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .st-dlrow .chip { flex: 0 0 auto; width: auto; min-width: 0; padding: 6px 12px; }
+.sf-hint { flex-basis: 100%; font-size: 12px; opacity: 0.65; }

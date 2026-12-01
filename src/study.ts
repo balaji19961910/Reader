@@ -2146,6 +2146,7 @@ let seeking = false;
 let fullOpen = false;
 let fullDrag = false;
 let fullTrack = "";
+let fullPart = -2;
 const partEnd = (t: Track, i: number) => (i + 1 < t.marks.length ? t.marks[i + 1].t : t.duration);
 
 /** "1:02:33" → 3753, "62:33" → 3753, "62" → 62 minutes. null when it cannot be read. */
@@ -2163,6 +2164,7 @@ function openFull() {
   if (!now) return;
   fullOpen = true;
   fullTrack = "";
+  fullPart = -2;
   $("#study-full").hidden = false;
   paintFull();
   $("#study-full .sf-body").scrollTop = 0;
@@ -2218,6 +2220,13 @@ function paintFull() {
     $("#sf-left").textContent = `−${fmt(dur - now.pos)} of ${fmt(dur)}`;
   }
   document.querySelectorAll<HTMLElement>("#sf-parts .st-mark").forEach((el, k) => el.classList.toggle("on", k === i));
+  if (i !== fullPart) {
+    // a new part (played on, jumped, typed a time): keep it in view in the list
+    fullPart = i;
+    const list = $("#sf-parts");
+    const on = list.querySelector<HTMLElement>(".st-mark.on");
+    if (on) list.scrollTo({ top: on.offsetTop - list.clientHeight / 3, behavior: "smooth" });
+  }
 }
 
 /** While dragging a scrubber: the exact time (and the part there) above the thumb. */
@@ -2294,7 +2303,7 @@ function initFull() {
   goto.addEventListener("submit", (e) => {
     e.preventDefault();
     const t = parseTime(gi.value);
-    if (t === null || !now) return toast("Write the time as 1:02:33, 62:33 or minutes (62).");
+    if (t === null || !now) return toast("Write the time as 1.02.33, 62.33 or minutes (62).");
     if (t > now.dur) return toast(`The track is ${fmt(now.dur)} long.`);
     cmd("seek", t);
     goto.hidden = true;

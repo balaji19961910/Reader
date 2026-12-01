@@ -26,6 +26,7 @@ import { SCHEMES, applyNoteLook, decorateCode, noteLook, outlineOf, setNoteLook 
 import { CODE_FONTS, NOTE_FONTS } from "./fonts";
 import { applyState, collectState, getDeviceId } from "./sync";
 import { mergeTests, type TestsFile } from "./testSync";
+import { buildIdIndex, findIds, parseIdQuery, type IdEntry, type IdIndex } from "./idIndex";
 import { buildInventory, inventoryFingerprint, parseInventory, renderInventory, setInventories, type Inventory } from "./devices";
 import { getBook as dbGetBook, listBooks } from "./db";
 import { localItems, readAll as readFolderBook } from "./localSources";
@@ -594,12 +595,16 @@ function indexLibrary(l: Library) {
   problemsNote = tp ? problemsByNote(problems, l.notes.map((n) => n.path), tp.folderPattern, tp.notes) : new Map();
   cards = l.notes.flatMap((n) => parseCards(n.path, n.text));
   questionsCache = null;
+  idsCache = null;
   cardsByNote.clear();
   for (const c of cards) (cardsByNote.get(c.note) || cardsByNote.set(c.note, []).get(c.note)!).push(c);
 }
 let cards: Card[] = [];
 // questions for Review → Test (questions.ts), read from the notes the first time the Test view opens
 let questionsCache: (Question & { area: string })[] | null = null;
+/** Every ID in the notes (subtopics "pol4-02", FAANG topics "C05"), built on first search. */
+let idsCache: IdIndex | null = null;
+const ids = () => (idsCache ||= buildIdIndex(lib?.notes || []));
 function allQuestions() {
   if (!questionsCache && lib) questionsCache = lib.notes.flatMap((n) => parseQuestions(n.path, n.text).map((q) => ({ ...q, area: n.area })));
   return questionsCache || [];
@@ -1547,8 +1552,8 @@ let tab: View = "today";
 type Section = "today" | "notes" | "listen" | "review";
 let section: Section = "today";
 const SECTION_VIEWS: Record<Section, { title: string; search: string; views: [View, string][] }> = {
-  today: { title: "Today", search: "Search notes, chapters, IDs (pol2-06)…", views: [["today", "Today"]] },
-  notes: { title: "Notes", search: "Search notes…", views: [["notes", "Notes"]] },
+  today: { title: "Today", search: "Search notes, chapters or an ID (pol4-02, C05)…", views: [["today", "Today"]] },
+  notes: { title: "Notes", search: "Search notes or an ID (pol4-02)…", views: [["notes", "Notes"]] },
   listen: { title: "Listen", search: "Search chapters and parts…", views: [["chapters", "Chapters"], ["downloads", "On this device"]] },
   review: { title: "Review", search: "Search cards, questions and problems…", views: [["review", "Cards"], ["test", "Test"], ["practice", "Practice"], ["plan", "Plan"]] },
 };
@@ -2483,14 +2488,27 @@ function gradeCard(g: Grade) {
 }
 
 // ---- search ---------------------------------------------------------------
+function idRow(e: IdEntry): string {
+  const id = e.kind === "topic" ? e.id.toUpperCase() : e.id;
+  const sid = e.kind === "subtopic" ? ` data-sid="${esc(e.id)}"` : "";
+  return `<button class="st-row st-idrow" data-note="${esc(e.path)}"${sid}><span class="st-row-main"><span class="st-row-title"><span class="st-mark-id">${esc(id)}</span> ${esc(e.title)}</span><span class="st-row-sub">${esc(e.kind === "topic" ? e.path.split("/").slice(-2, -1)[0].replace(/-/g, " ") : e.note)}</span></span></button>`;
+}
+/** Enter in the search box on an exact ID: open it at once. */
+function openExactId(q: string): boolean {
+  const p = parseIdQuery(q);
+  const hit = p?.kind === "exact" ? findIds(ids(), q) : [];
+  if (hit.length !== 1) return false;
+  openNote(hit[0].path, { sid: hit[0].kind === "subtopic" ? hit[0].id : undefined });
+  return true;
+}
 function renderSearch(body: HTMLElement, q: string) {
   const L = lib!;
   const ql = q.toLowerCase();
   let html = "";
-  if (/^[a-z]+\d+-\d+$/.test(ql)) {
-    const n = L.notes.find((x) => x.text.includes("`" + ql + "`"));
-    if (n) html += `<button class="st-row" data-note="${esc(n.path)}" data-sid="${ql}"><span class="st-row-main"><span class="st-row-title">🔖 ${esc(ql)}</span><span class="st-row-sub">${esc(n.title)}</span></span></button>`;
-  }
+  // IDs first: "pol4-02" (also POL4 2, pol4-2), a chapter "pol4", a subject "pol", subtopic 7 of each chapter "pol-07", "C05"
+  const found = findIds(ids(), q);
+  for (const e of found.slice(0, 50)) html += idRow(e);
+  if (found.length > 50) html += `<p class="st-note">${found.length - 50} more IDs: type more of the ID.</p>`;
   for (const c of L.chapters.filter((c) => c.title.toLowerCase().includes(ql))) html += chapterRow(c);
   const hits: { n: Note; i: number; title: boolean }[] = [];
   for (const n of L.notes) {
@@ -3523,6 +3541,9 @@ export function initStudy() {
   $("#study-q").addEventListener("input", () => {
     clearTimeout(qt);
     qt = window.setTimeout(renderHome, 200);
+  });
+  $("#study-q").addEventListener("keydown", (e) => {
+    if ((e as KeyboardEvent).key === "Enter" && lib && openExactId($<HTMLInputElement>("#study-q").value)) e.preventDefault();
   });
   for (const id of ["#study-back", "#study-chapter-back", "#study-note-back", "#study-page-back", "#study-review-back", "#study-quiz-back", "#study-problems-back", "#study-problem-back"])
     $(id).addEventListener("click", () => studyBack());

@@ -95,6 +95,12 @@ const THEME_COLORS: Record<Settings["theme"], { bg: string; color: string }> = {
   nord: { bg: "#2e3440", color: "#d8dee9" }, // cool blue-gray dark
   solarizeddark: { bg: "#002b36", color: "#93a1a1" },
   black: { bg: "#000000", color: "#b8b8b8" }, // OLED
+  solarizedlight: { bg: "#fdf6e3", color: "#586e75" },
+  mint: { bg: "#eef6f0", color: "#25332a" },
+  rose: { bg: "#fbf1f2", color: "#4a3438" },
+  dusk: { bg: "#26221e", color: "#e0d6c8" },
+  midnight: { bg: "#0f172a", color: "#cbd5e1" },
+  ocean: { bg: "#0c2a30", color: "#cfe3e6" },
 };
 
 // ---- DOM ----
@@ -2340,6 +2346,12 @@ const THEME_SCROLLBAR: Record<string, string> = {
   nord: "rgba(216, 222, 233, 0.4)",
   solarizeddark: "rgba(147, 161, 161, 0.45)",
   black: "rgba(130, 130, 130, 0.55)",
+  solarizedlight: "rgba(88, 110, 117, 0.45)",
+  mint: "rgba(37, 51, 42, 0.4)",
+  rose: "rgba(74, 52, 56, 0.4)",
+  dusk: "rgba(224, 214, 200, 0.4)",
+  midnight: "rgba(203, 213, 225, 0.4)",
+  ocean: "rgba(207, 227, 230, 0.4)",
 };
 
 // @font-face for the currently-selected bundled font (loaded lazily, base64).

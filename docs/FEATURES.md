@@ -110,7 +110,7 @@ Versions follow `MAJOR.MINOR.PATCH` and are bumped automatically by
 - See [`SYNC_SETUP`](src/cloud.ts) (the `SYNC_CONFIG` block) for the per-platform OAuth client ids
 
 ### Appearance
-- **Themes** — Light, Paper, Sepia, Gray, Dark, Nord, Solarized Dark, OLED Black — each with its
+- **Themes** — Light, Paper, Sepia, Gray, Solarized light, Mint, Rose, Dark, Nord, Solarized Dark, Dusk, Midnight, Ocean, OLED Black — each with its
   own **multi-colour progress/slider gradient** and a sleek, slim **theme-specific scrollbar**
 - **Typography** — font family, size, line spacing, **text alignment** (left/center/right/
   justify), **hyphenation**, and **4 independent margins** (top/right/bottom/left); trailing

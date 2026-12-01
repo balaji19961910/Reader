@@ -90,6 +90,12 @@ export type Theme =
   | "dark"
   | "nord"
   | "solarizeddark"
+  | "solarizedlight"
+  | "mint"
+  | "rose"
+  | "dusk"
+  | "midnight"
+  | "ocean"
   | "black";
 
 export interface Settings {

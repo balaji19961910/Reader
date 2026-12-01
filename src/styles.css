@@ -58,6 +58,12 @@ body[data-theme="dark"]  { --chrome-bg: #2a2a2a; --chrome-fg: #dcdcdc; --chrome-
 body[data-theme="nord"]  { --chrome-bg: #3b4252; --chrome-fg: #e5e9f0; --chrome-border: #4c566a; --seek-fill: linear-gradient(90deg, #88c0d0, #81a1c1, #b48ead); --scroll-thumb: rgba(216, 222, 233, 0.4); }
 body[data-theme="solarizeddark"] { --chrome-bg: #073642; --chrome-fg: #93a1a1; --chrome-border: #0e4a59; --seek-fill: linear-gradient(90deg, #859900, #2aa198, #268bd2); --scroll-thumb: rgba(147, 161, 161, 0.45); }
 body[data-theme="black"] { --chrome-bg: #000000; --chrome-fg: #cccccc; --chrome-border: #1a1a1a; --seek-fill: linear-gradient(90deg, #22d3ee, #a78bfa, #f472b6); --scroll-thumb: rgba(130, 130, 130, 0.55); }
+body[data-theme="solarizedlight"] { --chrome-bg: #eee8d5; --chrome-fg: #586e75; --chrome-border: #e0d9c3; --seek-fill: linear-gradient(90deg, #b58900, #cb4b16, #d33682); --scroll-thumb: rgba(88, 110, 117, 0.45); }
+body[data-theme="mint"] { --chrome-bg: #e2eee6; --chrome-fg: #25332a; --chrome-border: #cfe0d5; --seek-fill: linear-gradient(90deg, #10b981, #14b8a6, #0ea5e9); --scroll-thumb: rgba(37, 51, 42, 0.4); }
+body[data-theme="rose"] { --chrome-bg: #f5e4e6; --chrome-fg: #4a3438; --chrome-border: #ebd3d6; --seek-fill: linear-gradient(90deg, #f43f5e, #ec4899, #a855f7); --scroll-thumb: rgba(74, 52, 56, 0.4); }
+body[data-theme="dusk"] { --chrome-bg: #2f2a25; --chrome-fg: #e0d6c8; --chrome-border: #3d3630; --seek-fill: linear-gradient(90deg, #f59e0b, #f97316, #e11d48); --scroll-thumb: rgba(224, 214, 200, 0.4); }
+body[data-theme="midnight"] { --chrome-bg: #1e293b; --chrome-fg: #e2e8f0; --chrome-border: #334155; --seek-fill: linear-gradient(90deg, #38bdf8, #818cf8, #c084fc); --scroll-thumb: rgba(203, 213, 225, 0.4); }
+body[data-theme="ocean"] { --chrome-bg: #123840; --chrome-fg: #d8eaec; --chrome-border: #1d4a53; --seek-fill: linear-gradient(90deg, #2dd4bf, #22d3ee, #60a5fa); --scroll-thumb: rgba(207, 227, 230, 0.4); }
 
 body {
   display: flex;
@@ -1912,7 +1918,7 @@ input[type="checkbox"] {
 #study-root[data-notescheme="night"] { --nl-bg: #16181d; --nl-fg: #d6dae2; --nl-muted: #8a909c; --nl-accent: #7aa2f7; --nl-border: #2a2e37; --nl-code-bg: #1d2027; --nl-inline-bg: #252932; --hl-kw: #c792ea; --hl-str: #a5d6a7; --hl-num: #f78c6c; --hl-com: #6b7280; --hl-fn: #82aaff; --hl-type: #ffcb6b; --hl-attr: #89ddff; --hl-meta: #ff8a80; }
 #study-root[data-notescheme="nord"] { --nl-bg: #2e3440; --nl-fg: #d8dee9; --nl-muted: #a3acbc; --nl-accent: #88c0d0; --nl-border: #3b4252; --nl-code-bg: #3b4252; --nl-inline-bg: #434c5e; --hl-kw: #81a1c1; --hl-str: #a3be8c; --hl-num: #b48ead; --hl-com: #6b7a94; --hl-fn: #88c0d0; --hl-type: #ebcb8b; --hl-attr: #8fbcbb; --hl-meta: #bf616a; }
 /* the app's own dark themes keep their background; give code readable colours */
-body[data-theme="dark"] #study-root[data-notescheme="auto"], body[data-theme="black"] #study-root[data-notescheme="auto"], body[data-theme="solarizeddark"] #study-root[data-notescheme="auto"], body[data-theme="nord"] #study-root[data-notescheme="auto"] {
+body[data-theme="dark"] #study-root[data-notescheme="auto"], body[data-theme="black"] #study-root[data-notescheme="auto"], body[data-theme="solarizeddark"] #study-root[data-notescheme="auto"], body[data-theme="nord"] #study-root[data-notescheme="auto"], body[data-theme="dusk"] #study-root[data-notescheme="auto"], body[data-theme="midnight"] #study-root[data-notescheme="auto"], body[data-theme="ocean"] #study-root[data-notescheme="auto"] {
   --hl-kw: #c792ea; --hl-str: #a5d6a7; --hl-num: #f78c6c; --hl-com: #7c8594; --hl-fn: #82aaff; --hl-type: #ffcb6b; --hl-attr: #89ddff; --hl-meta: #ff8a80;
 }
 #study-root:not([data-notescheme="auto"]) #study-note, #study-root:not([data-notescheme="auto"]) #study-problem { background: var(--nl-bg); color: var(--nl-fg); }
@@ -2076,8 +2082,8 @@ body[data-theme="dark"] #study-root[data-notescheme="auto"], body[data-theme="bl
   transition: background 0.4s linear;
 }
 .dl-done { --ok: #15803d; color: var(--ok); background: color-mix(in srgb, var(--ok) 12%, transparent); border: 1px solid color-mix(in srgb, var(--ok) 35%, transparent); }
-body:is([data-theme="dark"], [data-theme="nord"], [data-theme="solarizeddark"]) .dl-live { --dl: #60a5fa; }
-body:is([data-theme="dark"], [data-theme="nord"], [data-theme="solarizeddark"]) .dl-done { --ok: #4ade80; }
+body:is([data-theme="dark"], [data-theme="nord"], [data-theme="solarizeddark"], [data-theme="dusk"], [data-theme="midnight"], [data-theme="ocean"]) .dl-live { --dl: #60a5fa; }
+body:is([data-theme="dark"], [data-theme="nord"], [data-theme="solarizeddark"], [data-theme="dusk"], [data-theme="midnight"], [data-theme="ocean"]) .dl-done { --ok: #4ade80; }
 
 /* =====================================================================================================================
    App shell (src/nav.ts): five sections of equal weight. Phones: a tab bar at the bottom. Wide windows (the Mac):
@@ -2390,3 +2396,26 @@ kbd { margin-left: auto; font: inherit; font-size: var(--fs-xs); opacity: 0.5; b
 /* whatever scrolls ends above the mini player, not under it */
 body:has(#study-player:not([hidden])) .st-body { padding-bottom: 160px; }
 body:has(#study-player:not([hidden])) #library { padding-bottom: 150px; }
+
+/* ---- play buttons: always a circle (a flex row must not squeeze them) ---- */
+.sp-main, .sf-main { flex: 0 0 auto; aspect-ratio: 1; padding: 0; border-radius: 50%; }
+.sp-main { width: 48px; height: 48px; }
+.sp-main svg { width: 28px; height: 28px; }
+
+/* ---- phones: a compact one-row mini player above the tabs; voice, speed, note and the rest are in the full player ---- */
+@media (max-width: 899px) {
+  #study-player:not([hidden]) {
+    display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--sp-1);
+    padding: 0 var(--sp-2) var(--sp-1) var(--sp-4);
+  }
+  #study-player #sp-seek { flex: 1 0 100%; height: 14px; margin: 2px 0 0; }
+  #study-player .sp-row:not(.sp-controls) { flex: 1 1 0; min-width: 0; }
+  #study-player .sp-controls { flex: 0 0 auto; gap: 0; }
+  #sp-time, #sp-prev, #sp-fwd, #sp-voice, #sp-rate, #sp-note { display: none !important; }
+  #sp-title { font-size: var(--fs-md); }
+  #sp-sub { font-size: var(--fs-xs); }
+}
+@media (max-width: 899px) {
+  body:has(#study-player:not([hidden])) .st-body { padding-bottom: 104px; }
+  body:has(#study-player:not([hidden])) #library { padding-bottom: 96px; }
+}

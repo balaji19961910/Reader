@@ -10,7 +10,7 @@ let queue: Promise<unknown> = Promise.resolve(); // mermaid draws one diagram at
 let seq = 0;
 let usedTheme = "";
 
-const DARK = new Set(["dark", "nord", "solarizeddark", "black"]);
+const DARK = new Set(["dark", "nord", "solarizeddark", "black", "dusk", "midnight", "ocean"]);
 const isDark = () => DARK.has(document.body.dataset.theme || "");
 
 function mermaid(): Promise<Mermaid> {

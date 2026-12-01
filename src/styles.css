@@ -2367,3 +2367,26 @@ kbd { margin-left: auto; font: inherit; font-size: var(--fs-xs); opacity: 0.5; b
 .qz-score b { font-size: var(--fs-3xl); }
 .qz-miss { padding: var(--sp-3) 0; border-top: 1px solid var(--chrome-border); }
 .qz-miss p { margin: 0 0 var(--sp-1); }
+
+/* ---- phones: note header in two rows, player docked on the tab bar, room for it under every list ---- */
+.note-chips { display: flex; gap: var(--sp-2); min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.note-chips::-webkit-scrollbar { display: none; }
+.note-chips > [hidden] { display: none; }
+@media (max-width: 899px) {
+  .st-screen, #library { padding-top: calc(var(--sp-2) + env(safe-area-inset-top, 0px)); }
+  /* row 1: back + the note's title; row 2: its chips, one line that scrolls sideways */
+  #study-note > .overlay-head { flex-wrap: wrap; row-gap: var(--sp-1); }
+  #study-note > .overlay-head .st-title { flex: 1 1 0; white-space: nowrap; font-size: var(--fs-lg); }
+  #study-note .note-chips { flex: 1 0 100%; order: 3; padding: 0 0 var(--sp-1); }
+  #study-player {
+    left: 0; right: 0; max-width: none;
+    bottom: calc(var(--tab-h) + var(--safe-b));
+    border-radius: var(--r-lg) var(--r-lg) 0 0;
+    border-width: 1px 0 0;
+    box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.1);
+  }
+  body.reading #study-player { bottom: 0; padding-bottom: calc(var(--sp-2) + var(--safe-b)); }
+}
+/* whatever scrolls ends above the mini player, not under it */
+body:has(#study-player:not([hidden])) .st-body { padding-bottom: 160px; }
+body:has(#study-player:not([hidden])) #library { padding-bottom: 150px; }

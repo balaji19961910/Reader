@@ -249,6 +249,14 @@ reading positions, bookmarks, highlights, review schedules and settings stay on 
 - **Same frame everywhere:** a 56 px header (title left, ⚙ right), search, view tabs (underlined: Chapters | On this
   device; Cards | Practice | Plan), filter pills (All | UPSC | FAANG), then rows (title, one line under it, value or ›).
   16 px gutters; content limited to 980 px on wide windows. Detail screens slide in with a back arrow; tabs stay.
+- **Design tokens:** one type scale, one 4-point spacing scale, set radii and colours that mean the same thing on every
+  screen (green done, amber behind, red problem). Every button is at least 44 px tall to tap.
+- **One main button per screen:** on Today, whatever you used last (book or audio) is on top with *Resume*; while
+  setting up, *Connect* is the main button.
+- **Sync pill** in the header: Synced · 5 min, Syncing, Sync problem (red) or Not connected. Tap it for the details.
+- **Undo, not "Are you sure?":** removing a book, a folder or downloaded audio shows *Undo* for 6 seconds.
+- **Keyboard (Mac):** ⌘1–5 sections, ⌘, Settings, ⌘F search (find in book while reading), Space play or pause.
+- **Recent notes:** the notes you opened last, at the top of Notes and on Today.
 - **Library = books only.** Study, Sync and Help left its header (tabs and Settings now). No breadcrumb at the top.
 - **Settings:** Sync (GitHub, progress, Drive, book sync, Wi-Fi devices) · Reading (opens the in-book panel) · Notes ·
   Listening · Storage · Code · Help and about — replacing the long Study ⚙ sheet.

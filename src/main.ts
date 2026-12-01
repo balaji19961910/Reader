@@ -1,6 +1,7 @@
 import { makeBook } from "./foliate-js/view.js"; // also registers <foliate-view>
 import { KIND_ICON, devicesWith, elsewhere, onInventories } from "./devices";
 import { setBookImporter } from "./lan";
+import { undoable } from "./undo";
 import { addFolder, foldersAvailable, labelOf, localItems, localSources, onLocalChange, readAll, removeFolder, rescan } from "./localSources";
 import { Overlayer } from "./foliate-js/overlayer.js";
 import { unzipSync, zipSync, strFromU8, strToU8 } from "fflate";
@@ -2982,10 +2983,17 @@ async function refreshLibrary() {
     );
     card.querySelector(".del")!.addEventListener("click", async (e) => {
       e.stopPropagation();
-      if (confirm(`Remove “${b.title}” from library?`)) {
-        await deleteBook(b.id);
-        await refreshLibrary();
-      }
+      // undo instead of a confirm: the record is kept in memory and put back on Undo
+      const saved = await getBook(b.id);
+      await deleteBook(b.id);
+      await refreshLibrary();
+      if (saved)
+        undoable(`Removed “${b.title}”`, {
+          undo: async () => {
+            await saveBook(saved);
+            await refreshLibrary();
+          },
+        });
     });
     // drag a book onto a folder to move it
     card.draggable = true;
@@ -3188,14 +3196,16 @@ async function renameFolder(path: string) {
 
 // Delete a folder; its books + sub-folders move up to the parent.
 async function deleteFolder(path: string) {
-  if (!confirm(`Delete folder “${folderName(path)}”? Its books move to the parent folder.`)) return;
   const parent = parentOf(path);
-  const folders = (await getFolders())
+  const before = await getFolders();
+  const moved: { id: string; folder?: string }[] = [];
+  const folders = before
     .filter((f) => f !== path && !f.startsWith(path + "/"))
     .map((f) => f); // sub-folders are removed; their books move to parent
   await saveFolders(folders);
   for (const b of await listBooks()) {
     if (b.folder === path || b.folder?.startsWith(path + "/")) {
+      moved.push({ id: b.id, folder: b.folder });
       b.folder = parent;
       await saveBook(b);
     }
@@ -3203,6 +3213,17 @@ async function deleteFolder(path: string) {
   if (currentFolder === path || currentFolder.startsWith(path + "/")) currentFolder = parent;
   markDirty();
   refreshLibrary();
+  undoable(`Deleted folder “${folderName(path)}”${moved.length ? ` · ${moved.length} book${moved.length === 1 ? "" : "s"} moved up` : ""}`, {
+    undo: async () => {
+      await saveFolders(before);
+      for (const m of moved) {
+        const b = await getBook(m.id);
+        if (b) await saveBook({ ...b, folder: m.folder });
+      }
+      markDirty();
+      refreshLibrary();
+    },
+  });
 }
 
 // Library toolbar "Sync" button opens the sync sheet (all cloud controls live there).

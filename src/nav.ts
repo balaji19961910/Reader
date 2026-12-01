@@ -75,8 +75,14 @@ export function navBack(): boolean {
 
 export function initNav(h: Hooks, startReading = false) {
   hooks = h;
-  for (const b of document.querySelectorAll<HTMLElement>("#app-tabs [data-navtab]"))
+  const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+  for (const b of document.querySelectorAll<HTMLElement>("#app-tabs [data-navtab]")) {
     b.addEventListener("click", () => goTab(b.dataset.navtab as Tab));
+    // the keyboard shortcut in the tooltip (study.ts → onShortcut)
+    const i = TABS.indexOf(b.dataset.navtab as Tab);
+    const key = i < 5 ? String(i + 1) : ",";
+    if (matchMedia("(hover: hover)").matches) b.title = `${b.textContent?.trim()} (${mac ? "⌘" : "Ctrl+"}${key})`;
+  }
   paint();
   if (!startReading) goTab(cur);
 }

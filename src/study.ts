@@ -30,7 +30,7 @@ import { getBook as dbGetBook, listBooks } from "./db";
 import { localItems, readAll as readFolderBook } from "./localSources";
 import { mergeShared, type SharedFile } from "./sharedSettings";
 import { neighbour, setOf } from "./audioVariants";
-import { goTab } from "./nav";
+import { goTab, isReading, type Tab } from "./nav";
 import { alternatives, choiceOf, choose, mapPosition, typeOf, variantLabel, variantOf, type Choice } from "./audioVariants";
 /** Books in the app plus books in this device's folders (not yet opened), for the device's file list. */
 async function allLocalBooks() {
@@ -46,6 +46,7 @@ import { bigText, configPathIn, forgetVault, loadVault, putProgressFile, setVaul
 import { counts as planCounts, dayStart, parseHolidays, parsePlan, today as planToday, type Holiday, type Plan as StudyPlan, type PlanItem } from "./plan";
 import { LOCAL_LANGS, remoteInfo, runLocal, runRemote, warmPython, type Drivers, type Remote, type RunResult } from "./runner";
 import { destroyEditor, editorCode, hasEditor, mountEditor, setEditorCode } from "./practiceEditor";
+import { undoable } from "./undo";
 import { DIFF_CLASS, LANG_EXT, LANG_NAME, problemsByNote, problemsFrom, show as showValue, signatureText, type Problem } from "./practice";
 import { cleanDevice, deviceName, fingerprint, localTicks, mergeTicks, parseProgress, renderProgress, setDeviceName, setTick, type ProgressData } from "./progress";
 import {
@@ -1704,8 +1705,10 @@ function hereName(): string {
   return k === "mac" ? "on this Mac" : k === "android" ? "on this phone" : k === "ios" ? "on this iPad" : "on this device";
 }
 /** The download state of a track as a coloured chip: filling while it downloads, green when it is here. */
+/** Downloads waiting on the Undo bar: shown as gone, deleted when the bar goes. */
+const removing = new Set<string>();
 function dlChip(id: string): string {
-  if (downloads[id]) return `<span class="dl-chip dl-done">✓ ${hereName()}</span>`;
+  if (downloads[id] && !removing.has(id)) return `<span class="dl-chip dl-done">✓ ${hereName()}</span>`;
   if (inflight.has(id)) return `<span class="dl-chip dl-live" data-dlchip="${id}" style="--p:${dlPct(id).toFixed(1)}%">⬇︎ <span data-dl="${id}">${dlText(id)}</span></span>`;
   return "";
 }
@@ -1717,6 +1720,46 @@ function paintProgress(id: string) {
 }
 
 // ---- home ------------------------------------------------------------------
+// ---- One sync indicator (docs/EDD.md → Sync indicator) ----------------------------------------------------------
+// Every sync message (git notes, Drive library, Wi-Fi devices, shared settings) lands in statusLine. Instead of a line
+// of text on every screen, the header shows one pill: Syncing (busy), Sync problem (red), Synced · time (green) or Not
+// connected (grey). Tapping it opens Settings → Sync, which shows the full message.
+const SYNC_ERR = /not accepted|fail|error|could not|couldn't|can't|cannot|denied|refused|unreachable|offline|timed? ?out|network|\b40[134]\b|bad credentials|not found|make a new one/i;
+const SYNC_BUSY = /…|\.\.\.|\d+\s*\/\s*\d+\s*$|\d+%$/;
+let syncOkAt = Number(localStorage.getItem("sync:okAt")) || 0;
+let syncOkMsg = "";
+export type SyncState = "off" | "busy" | "error" | "ok";
+export function syncState(msg = statusLine): { state: SyncState; label: string } {
+  const m = msg.trim();
+  if (m && SYNC_ERR.test(m)) return { state: "error", label: "Sync problem" };
+  if (m && SYNC_BUSY.test(m)) return { state: "busy", label: "Syncing" };
+  if (!vaultConf() && !driveConnected() && !pairedDevices().length) return { state: "off", label: "Not connected" };
+  if (m && m !== syncOkMsg) {
+    syncOkMsg = m;
+    syncOkAt = Date.now();
+    try {
+      localStorage.setItem("sync:okAt", String(syncOkAt));
+    } catch {
+      /* private mode */
+    }
+  }
+  return { state: "ok", label: syncOkAt ? `Synced · ${agoShort(syncOkAt)}` : "Synced" };
+}
+function agoShort(at: number): string {
+  const s = Math.max(0, (Date.now() - at) / 1000);
+  return s < 60 ? "now" : s < 3600 ? `${Math.floor(s / 60)} min` : s < 86400 ? `${Math.floor(s / 3600)} h` : `${Math.floor(s / 86400)} d`;
+}
+function paintSync() {
+  const pill = document.getElementById("study-sync");
+  if (!pill) return;
+  const { state, label } = syncState();
+  pill.dataset.state = state;
+  pill.querySelector("span")!.textContent = label;
+  pill.title = statusLine || label;
+  $("#study-status").textContent = statusLine;
+}
+setInterval(() => document.visibilityState === "visible" && paintSync(), 30_000);
+
 function renderHome() {
   const sv = SECTION_VIEWS[section];
   $("#study-home-title").textContent = sv.title;
@@ -1729,7 +1772,7 @@ function renderHome() {
   $("#study-areas").hidden = section === "today";
   const body = $("#study-body");
   const q = $<HTMLInputElement>("#study-q").value.trim();
-  $("#study-status").textContent = statusLine;
+  paintSync();
   if (!lib) {
     body.innerHTML = `<div class="st-empty">
       <p>The Study library is built on the Mac by <code>build_library.py</code> and read from Google Drive.</p>
@@ -1764,21 +1807,28 @@ async function renderToday(body: HTMLElement) {
   // continue reading: the last book opened in the Library
   const books = (await listBooks().catch(() => [])).filter((b) => !b.evicted).sort((a, b) => (b.lastOpened || 0) - (a.lastOpened || 0));
   const bk = books[0];
-  if (bk)
-    parts.push(`<button class="td-card" data-act="open-book" data-book="${esc(bk.id)}">
+  // one primary action: the most recent of reading and listening comes first, with a Resume button
+  const cur = st.track ? trackIndex.get(st.track) : undefined;
+  const heardAt = cur ? positions[cur.track.id]?.updated || 0 : 0;
+  const listenFirst = !!cur && (!bk || heardAt > (bk.lastOpened || 0));
+  const resume = `<span class="td-go" aria-hidden="true">▶ Resume</span>`;
+  const readCard = bk
+    ? `<button class="td-card${listenFirst ? "" : " hero"}" data-act="open-book" data-book="${esc(bk.id)}">
       <span class="td-kicker">Continue reading</span><span class="td-title">${esc(bk.title)}</span>
       <span class="td-sub">${Math.round((bk.progress || 0) * 100)}% read${bk.author ? ` · ${esc(bk.author)}` : ""}</span>
-      <span class="st-bar"><span style="width:${Math.round((bk.progress || 0) * 100)}%"></span></span></button>`);
+      <span class="st-bar"><span style="width:${Math.round((bk.progress || 0) * 100)}%"></span></span>${listenFirst ? "" : resume}</button>`
+    : "";
   // continue listening
-  const cur = st.track ? trackIndex.get(st.track) : undefined;
+  let listenCard = "";
   if (cur) {
     const p = positions[cur.track.id];
     const i = markAt(cur.track, p?.t || 0);
-    parts.push(`<button class="td-card" data-play="${cur.track.id}">
+    listenCard = `<button class="td-card${listenFirst ? " hero" : ""}" data-play="${cur.track.id}">
       <span class="td-kicker">Continue listening</span><span class="td-title">${esc(cur.chapter.title)}</span>
       <span class="td-sub">${i >= 0 ? esc(cur.track.marks[i].title) + " · " : ""}${esc(cur.track.voice)} · ${fmt(p?.t || 0)} / ${fmt(cur.track.duration)}</span>
-      <span class="st-bar"><span style="width:${Math.round(progressOf(cur.track) * 100)}%"></span></span></button>`);
+      <span class="st-bar"><span style="width:${Math.round(progressOf(cur.track) * 100)}%"></span></span>${listenFirst ? resume : ""}</button>`;
   }
+  parts.push(...(listenFirst ? [listenCard, readCard] : [readCard, listenCard]).filter(Boolean));
   // today's plan: the next chapter of each section of the dated plan
   const dated = plans.find((p) => p.start != null && p.blockDays);
   if (dated) {
@@ -1787,6 +1837,8 @@ async function renderToday(body: HTMLElement) {
     if (items.length)
       parts.push(`<div class="td-group"><div class="td-head"><span>Today's plan</span><button class="linkish" data-section="review" data-view="plan">Full plan</button></div>${items.map((x) => itemButton(x.next!)).join("")}</div>`);
   }
+  const rec = recentRows(3);
+  if (rec) parts.push(`<div class="td-group"><div class="td-head"><span>Recent notes</span><button class="linkish" data-section="notes">All notes</button></div>${rec}</div>`);
   // cards due
   if (cards.length) {
     const d = dueCount(cards);
@@ -1797,7 +1849,10 @@ async function renderToday(body: HTMLElement) {
   if (!parts.length) parts.push(`<p class="st-note">Open a book in Library, or a chapter in Listen, and it shows up here.</p>`);
   body.innerHTML = parts.join("");
   const su = setupCard();
-  if (su) body.insertAdjacentHTML("afterbegin", su);
+  if (su) {
+    body.insertAdjacentHTML("afterbegin", su);
+    body.classList.add("has-setup"); // setting up is then the one primary action
+  } else body.classList.remove("has-setup");
 }
 
 // ---- Practice: every problem, by folder -------------------------------------------------------------------------
@@ -1864,6 +1919,33 @@ function renderChapters(body: HTMLElement) {
   body.innerHTML = html;
 }
 
+// ---- Recent notes (recognition over recall: the notes you opened last, at the top of Notes and on Today) ----------
+const RECENT_KEY = "study:recentNotes";
+const recentRaw: unknown = (() => {
+  try {
+    return JSON.parse(localStorage.getItem(RECENT_KEY) || "[]"); // not loadJSON: it returns objects, this is a list
+  } catch {
+    return [];
+  }
+})();
+let recent: { path: string; at: number }[] = Array.isArray(recentRaw) ? recentRaw.filter((r) => r && typeof r.path === "string") : [];
+function pushRecent(path: string) {
+  recent = [{ path, at: Date.now() }, ...recent.filter((r) => r.path !== path)].slice(0, 12);
+  try {
+    localStorage.setItem(RECENT_KEY, JSON.stringify(recent));
+  } catch {
+    /* private mode */
+  }
+}
+function recentRows(max: number): string {
+  return recent
+    .map((r) => ({ r, n: resolveNote(r.path) }))
+    .filter((x) => x.n)
+    .slice(0, max)
+    .map(({ r, n }) => `<button class="st-row" data-note="${esc(n!.path)}"><span class="st-row-main"><span class="st-row-title">${esc(n!.title)}</span><span class="st-row-sub">${esc(n!.path.split("/").slice(-2, -1)[0] || "")} · ${agoShort(r.at)}${agoShort(r.at) === "now" ? "" : " ago"}</span></span><span class="st-chev" aria-hidden="true">›</span></button>`)
+    .join("");
+}
+
 function renderNotesTree(body: HTMLElement) {
   const L = lib!;
   const prefix = notesFolder ? notesFolder + "/" : "";
@@ -1883,7 +1965,9 @@ function renderNotesTree(body: HTMLElement) {
     else pages.push(p);
   }
   const crumbs = ["All", ...(notesFolder ? notesFolder.split("/") : [])];
-  let html = crumbs.length < 2 ? "" : `<nav class="st-crumbs">${crumbs
+  const rec = crumbs.length < 2 ? recentRows(5) : "";
+  let html = rec ? `<h3 class="st-h">Recent</h3>${rec}<h3 class="st-h">All notes</h3>` : "";
+  html += crumbs.length < 2 ? "" : `<nav class="st-crumbs">${crumbs
     .map((c, i) => `<button data-folder="${esc(crumbs.slice(1, i + 1).join("/"))}">${esc(c)}</button>`)
     .join("<span>›</span>")}</nav>`;
   for (const [f, n] of [...folders].sort((a, b) => a[0].localeCompare(b[0])))
@@ -1896,7 +1980,7 @@ function renderNotesTree(body: HTMLElement) {
 }
 
 function renderDownloads(body: HTMLElement) {
-  const ids = Object.keys(downloads);
+  const ids = Object.keys(downloads).filter((id) => !removing.has(id));
   const total = ids.reduce((n, id) => n + (downloads[id]?.size || 0), 0);
   let html = `<p class="st-note">${mb(total)} of ${mb(cfg.capMB * 1e6)} used · ${ids.length} file(s).
     Kept: the current chapter and the next ${cfg.keepAhead}, in your voice (${esc(cfg.voice || "any")}). Finished or untouched files go after ${cfg.evictDays} days; ones you downloaded yourself stay until finished.</p>
@@ -2450,7 +2534,7 @@ function renderChapter() {
     const many = files.length > 1;
     const cur = files.find((x) => x.id === now?.track.id) || files.slice().sort((a, b) => (positions[b.id]?.updated || 0) - (positions[a.id]?.updated || 0))[0] || track;
     const p = positions[cur.id];
-    const have = files.every((x) => downloads[x.id]);
+    const have = files.every((x) => downloads[x.id] && !removing.has(x.id));
     const busy = files.some((x) => inflight.has(x.id));
     const partsN = files.reduce((n, x) => n + x.marks.length, 0);
     html += `<div class="st-track">
@@ -2492,6 +2576,7 @@ function openNote(ref: string, opts: { heading?: string; sid?: string; find?: st
     toast(`Note not in the library: ${ref}`);
     return;
   }
+  pushRecent(n.path);
   const body = $("#study-note-body");
   if (noteOpen !== n) {
     noteOpen = n;
@@ -2909,7 +2994,7 @@ function renderSettings() {
 function groupHtml(id: Group): string {
   const voices = lib ? [...new Set(lib.chapters.flatMap((c) => c.tracks.map((t) => t.voice)))].sort() : [];
   if (id === "sync")
-    return `
+    return `${statusLine ? `<p class="set-status" data-state="${syncState().state}">${esc(statusLine)}</p>` : ""}
     <h3 class="set-h">Notes from git</h3>
     <input class="st-input" id="vault-repo" placeholder="owner/repository" value="${esc(vaultConf()?.repo || suggestedRepo()?.repo || "")}" autocomplete="off" spellcheck="false" aria-label="Repository">
     <input class="st-input" id="vault-branch" placeholder="branch" value="${esc(vaultConf()?.branch || "main")}" autocomplete="off" spellcheck="false" aria-label="Branch">
@@ -3212,9 +3297,23 @@ async function onClick(e: MouseEvent) {
     return rerender();
   }
   if (d.rm) {
+    // hidden now, deleted when the Undo bar goes (getting audio back costs a download)
     const info = trackIndex.get(d.rm);
-    for (const x of info ? setOf(info.chapter.tracks, info.track) : [{ id: d.rm }]) await removeDownload(x.id);
-    return rerender();
+    const ids = (info ? setOf(info.chapter.tracks, info.track) : [{ id: d.rm }]).map((x) => x.id).filter((id) => downloads[id]);
+    const size = ids.reduce((n, id) => n + (downloads[id]?.size || 0), 0);
+    for (const id of ids) removing.add(id);
+    rerender();
+    undoable(`Removed ${info ? `“${info.chapter.title}”` : "audio"} from ${hereName().replace(/^on /, "")}${size ? ` · ${mb(size)} freed` : ""}`, {
+      undo: () => {
+        for (const id of ids) removing.delete(id);
+        rerender();
+      },
+      commit: async () => {
+        for (const id of ids) if (removing.delete(id)) await removeDownload(id);
+        rerender();
+      },
+    });
+    return;
   }
   if (d.seek) {
     const t = Number(d.t);
@@ -3274,9 +3373,37 @@ function onKey(e: KeyboardEvent) {
   }
 }
 
+// ---- Keyboard shortcuts (the Mac; any keyboard): ⌘1–5 sections, ⌘, Settings, ⌘F search, Space play/pause --------
+const TAB_KEYS: Tab[] = ["today", "library", "notes", "listen", "review"];
+const typing = (t: EventTarget | null) =>
+  t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || (t instanceof HTMLElement && t.isContentEditable);
+function onShortcut(e: KeyboardEvent) {
+  const mod = e.metaKey || e.ctrlKey;
+  if (mod && !e.shiftKey && !e.altKey && /^[1-5]$/.test(e.key)) {
+    e.preventDefault();
+    goTab(TAB_KEYS[+e.key - 1]);
+  } else if (mod && e.key === ",") {
+    e.preventDefault();
+    goTab("settings");
+  } else if (mod && (e.key === "f" || e.key === "F") && !e.shiftKey) {
+    e.preventDefault();
+    if (isReading()) document.getElementById("btn-search")?.click();
+    else {
+      if (document.body.dataset.tab === "library" || document.body.dataset.tab === "settings") goTab("today");
+      const q = $<HTMLInputElement>("#study-q");
+      q.focus();
+      q.select();
+    }
+  } else if (e.key === " " && !mod && !typing(e.target) && !isReading() && now && stack[stack.length - 1] !== "review") {
+    e.preventDefault();
+    cmd("toggle");
+  }
+}
+
 export function initStudy() {
   applyNoteLook();
   window.addEventListener("keydown", onKey);
+  window.addEventListener("keydown", onShortcut);
   const root = $("#study-root");
   root.addEventListener("click", (e) => void onClick(e as MouseEvent));
   root.addEventListener("change", async (e) => {
@@ -3342,6 +3469,7 @@ export function initStudy() {
   for (const id of ["#study-back", "#study-chapter-back", "#study-note-back", "#study-page-back", "#study-review-back", "#study-problems-back", "#study-problem-back"])
     $(id).addEventListener("click", () => studyBack());
   $("#study-gear").addEventListener("click", () => goTab("settings"));
+  $("#study-sync").addEventListener("click", () => openSettings("sync"));
   $("#study-settings-back").addEventListener("click", () => (settingsGroup ? openSettings(null) : goTab("today")));
   $("#study-sheet").addEventListener("click", (e) => {
     if (e.target === $("#study-sheet")) $("#study-sheet").hidden = true;

@@ -330,3 +330,50 @@ export async function adoptVaultFrom(
   await set(DATA_KEY, { ...mine, commit: other.commit, synced: other.synced, files });
   return { changed, removed };
 }
+
+/** The note changed in git since it was opened: `theirs` is the newer text, `sha` its blob. */
+export class NoteConflict extends Error {
+  constructor(public sha: string, public theirs: string) {
+    super("This note changed on another device since you opened it.");
+  }
+}
+
+/** Whether Reader may write this path as a note edit: an existing .md note, outside hidden folders. */
+export function editablePath(path: string, files: Record<string, unknown>): boolean {
+  return path.endsWith(".md") && !path.includes("..") && !path.split("/").some((d) => !d || d.startsWith(".")) && path in files;
+}
+
+/**
+ * Save an edited note as one commit (GitHub Contents API), only if git still holds the copy it was opened from
+ * (`baseSha`). When another device changed it first, nothing is written and NoteConflict carries the newer text,
+ * so no edit is ever overwritten by surprise. `force` writes over the newer copy (the user chose "keep mine").
+ */
+export async function putNoteFile(path: string, text: string, baseSha: string, message: string, force = false): Promise<{ sha: string; commit: string }> {
+  const c = vaultConf();
+  if (!c) throw new Error("Vault not set up (⚙).");
+  const data = await get<VaultData>(DATA_KEY);
+  if (!data || !editablePath(path, data.files)) throw new Error(`Refusing to write ${path}: Reader edits only notes (.md) that are in the vault.`);
+  const url = `/contents/${encPath(path)}`;
+  const cur = await gh(c, `${url}?ref=${encodeURIComponent(c.branch)}`, false, { allow404: true });
+  if (cur.status === 404) throw new Error(`${path} is no longer in git (moved or deleted on another device).`);
+  const j0 = await cur.json();
+  if (j0.sha !== baseSha && !force) {
+    const theirs = j0.content
+      ? new TextDecoder().decode(Uint8Array.from(atob(String(j0.content).replace(/\s/g, "")), (ch) => ch.charCodeAt(0)))
+      : await (await gh(c, `/git/blobs/${j0.sha}`, true)).text(); // over 1 MB: the Contents API leaves the text out
+    throw new NoteConflict(j0.sha, theirs);
+  }
+  const r = await gh(c, url, false, { method: "PUT", write: true, body: { message, content: b64(text), branch: c.branch, sha: j0.sha } });
+  if (r.status === 409 || r.status === 422) throw new Error("GitHub refused the save (the note changed just now). Try again.");
+  if (r.status === 403 || r.status === 401) throw new Error("The GitHub token cannot write. Give it Contents: read and write (Settings → Sync).");
+  const j = await r.json();
+  data.files[path] = { sha: j.content.sha, text };
+  await set(DATA_KEY, data);
+  return { sha: j.content.sha, commit: j.commit?.sha || "" };
+}
+
+/** The git blob a note was synced at (the base of an edit) and its text. */
+export async function noteSource(path: string): Promise<{ sha: string; text: string } | null> {
+  const f = (await get<VaultData>(DATA_KEY))?.files[path];
+  return f ? { sha: f.sha, text: f.big ? await bigText(f.sha) : f.text } : null;
+}

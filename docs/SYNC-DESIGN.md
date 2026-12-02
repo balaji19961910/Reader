@@ -111,7 +111,8 @@ retired.
    same Wi-Fi, **Get over Wi-Fi** copies it, and the item becomes ✓ on the Mac too.
 2. **Offline exchange of the vault and progress**: with no internet, devices on the same Wi-Fi swap their vault copies
    and progress files, so a tick on the phone shows on the Mac. When the internet returns, each device's own progress
-   file goes to git as usual. Notes are read-only in Reader, so there is nothing to merge.
+   file goes to git as usual. A note edited in Reader is saved only if git still has the copy the edit started from;
+   otherwise Reader shows that it changed elsewhere and asks "keep mine" or "take theirs" (`vault.ts` → `putNoteFile`).
 
 **How**
 

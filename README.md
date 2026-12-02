@@ -8,7 +8,8 @@ you can run: Python and JavaScript on the device, Java and Rust on the Mac. It w
 - **Text lives in git:** notes, pages and config come from the vault's GitHub repository.
 - **Big files live in Google Drive:** audio and PDFs are found by name through an index file in git.
 - **Obsidian stays the editor:** on the iPad and the Mac you write in Obsidian. Reader never edits a note. It
-  writes only one file, its own progress file (`Progress/<device>.md`), and only when you turn that on.
+  writes its own progress file (`Progress/<device>.md`) when you turn that on, and a note you edit when you turn
+  editing on (Settings → Sync → Editing notes; a device set to "only pulls" never writes a note).
 
 | Document | What it covers |
 |---|---|
@@ -41,7 +42,7 @@ Open **Settings → Sync**:
    Make the token at GitHub → Settings → Developer settings → **Fine-grained tokens**:
    - **Repository access:** only the vault repository.
    - **Permissions:** Contents → **Read-only** to read notes. Choose **Read and write** if this device should
-     save its progress to git (step 4). Reader writes only `Progress/<device>.md`.
+     save its progress to git (step 4) or edit notes. Reader writes `Progress/<device>.md`, and the notes you edit.
 2. **Save and sync.** The first sync downloads about 300 files. After that, a sync downloads only changed files.
 3. **Connect Google Drive** (for audio and PDFs). The app asks for read access to your Drive files, because the
    audio is uploaded by Drive for desktop, not by Reader.

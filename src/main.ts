@@ -2830,6 +2830,21 @@ function coverStyle(title: string): string {
   for (const ch of title) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   return `style="--cover:${COVER_COLORS[h % COVER_COLORS.length]}"`;
 }
+/** The books show on the Library's main screen (study.ts puts #books-pane there) or in the Books overlay. */
+const booksShown = () => !!document.getElementById("books-pane")?.closest("#books-slot") || libraryEl.classList.contains("open");
+// Library's main screen shows the books: draw them, in the grid or list view the reader picked
+window.addEventListener("reader-books-shown", () => {
+  let v = "grid";
+  try {
+    v = localStorage.getItem("books:view") || "grid";
+  } catch {
+    /* private mode */
+  }
+  bookGrid.classList.toggle("list", v === "list");
+  void refreshLibrary();
+});
+window.addEventListener("reader-open-file", () => fileInput.click());
+document.getElementById("btn-add-book")?.addEventListener("click", () => fileInput.click());
 /** Where a book is: on this device, in Drive, on other devices (docs/SYNC-DESIGN.md §4). */
 function locationLine(b: { id: string; evicted?: boolean }): string {
   const parts: string[] = [];
@@ -3091,7 +3106,7 @@ async function pickBundleMate(target: { fileName: string; title: string; author?
   if (!dlg.open) dlg.showModal();
 }
 onBundlesChange(() => {
-  if (document.querySelector("#library")?.classList.contains("open")) void refreshLibrary();
+  if (booksShown()) void refreshLibrary();
 });
 /** Drive libraries (driveShelf.ts): a bar with each Drive folder, and a card for every book there not yet opened. */
 let shelfOpening = "";
@@ -3190,15 +3205,15 @@ function renderShelf(localIds: Set<string>) {
   }
 }
 onShelfChange(() => {
-  if (document.querySelector("#library")?.classList.contains("open")) void refreshLibrary();
+  if (booksShown()) void refreshLibrary();
 });
 onLocalChange(() => {
-  if (document.querySelector("#library")?.classList.contains("open")) void refreshLibrary();
+  if (booksShown()) void refreshLibrary();
 });
 if (localSources().length) setTimeout(() => void rescan().catch(() => {}), 1500); // files may have changed since last time
 
 onInventories(() => {
-  if (document.querySelector("#library")?.classList.contains("open")) void refreshLibrary();
+  if (booksShown()) void refreshLibrary();
 });
 
 async function refreshLibrary() {
@@ -4281,6 +4296,11 @@ function handleBack(): boolean {
   if (overlays.some((o) => o.classList.contains("open"))) {
     destroyCode();
     openLibrary();
+    return true;
+  }
+  if (booksShown() && currentFolder) {
+    currentFolder = parentOf(currentFolder);
+    refreshLibrary();
     return true;
   }
   if (libraryEl.classList.contains("open")) {

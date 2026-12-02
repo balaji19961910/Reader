@@ -51,7 +51,7 @@ import { deviceKind } from "./devices";
 import { forget as lanForget, getBook as lanGetBook, importReceived, lanAvailable, openPairing, pair as lanPair, pairedDevices, peerAudioSize, getAudio as lanGetAudio, peerGit, peerProgress, peerVaultFile, peerVaultIndex, peers as lanPeers, startLan } from "./lan";
 import { adoptVaultFrom } from "./vault";
 import { isCloudSynced } from "./cloud";
-import { bigText, configPathIn, forgetVault, loadVault, putProgressFile, setVaultConf, syncVault, vaultConf, type VaultConfig, type VaultData } from "./vault";
+import { bigText, configPathIn, forgetVault, loadVault, NoteConflict, noteSource, putNoteFile, putProgressFile, setVaultConf, syncVault, vaultConf, type VaultConfig, type VaultData } from "./vault";
 import { counts as planCounts, dayStart, parseHolidays, parsePlan, today as planToday, type Holiday, type Plan as StudyPlan, type PlanItem } from "./plan";
 import { LOCAL_LANGS, remoteInfo, runLocal, runRemote, warmPython, type Drivers, type Remote, type RunResult } from "./runner";
 import { destroyEditor, editorCode, hasEditor, mountEditor, setEditorCode } from "./practiceEditor";
@@ -892,6 +892,7 @@ const SECTIONS: Record<string, { get: () => unknown; set: (d: any) => void }> = 
   picks: { get: () => (Object.keys(chosen).length ? chosen : null), set: (d) => d && typeof d === "object" && ((chosen = { ...d }), saveChosen()) },
   shelves: { get: () => (userShelves().length ? userShelves() : null), set: (d) => Array.isArray(d) && setUserShelves(d) },
   bundles: { get: () => (userBundles().length ? userBundles() : null), set: (d) => Array.isArray(d) && setUserBundles(d) },
+  edit: { get: () => ({ on: editOn() }), set: (d) => typeof d?.on === "boolean" && (localStorage.setItem(EDIT_KEY, d.on ? "1" : "0"), paintEditChip()) },
   look: {
     get: () => {
       const l = noteLook();
@@ -930,7 +931,7 @@ async function syncShared(): Promise<string | null> {
     localStorage.setItem("shared:at", JSON.stringify(r.at));
     if (r.push) await appDataWrite(SHARED_FILE, JSON.stringify(r.file));
     if (!applied.length) return null;
-    const names: Record<string, string> = { git: "git", runner: "Mac runner", listen: "voice and speed", picks: "chapter voices", look: "note look", skips: "skipped parts", shelves: "Drive libraries", bundles: "book bundles" };
+    const names: Record<string, string> = { git: "git", runner: "Mac runner", listen: "voice and speed", picks: "chapter voices", look: "note look", skips: "skipped parts", shelves: "Drive libraries", bundles: "book bundles", edit: "note editing" };
     const msg = `From your other devices: ${applied.map((a) => names[a] || a).join(", ")}.`;
     if (applied.includes("git")) void refreshLibrary(true).then((m) => (statusLine = `${msg} ${m}`)).catch(() => {}).finally(rerender);
     if (applied.includes("look")) applyNoteLook();
@@ -1713,6 +1714,10 @@ function closeStudy() {
 
 // Hardware back / Esc. Returns true when Study handled it.
 export function studyBack(): boolean {
+  if (editing && stack[stack.length - 1] === "note") {
+    endEdit(); // the text stays as a draft when it changed
+    return true;
+  }
   const viewer = document.querySelector(".mmd-viewer");
   if (viewer) {
     viewer.remove();
@@ -1851,6 +1856,7 @@ function renderHome() {
     .join("");
   $("#study-areas").hidden = section === "today" || section === "library"; // Library's folders already split UPSC and FAANG
   const body = $("#study-body");
+  parkBooks();
   body.classList.remove("has-setup"); // Today sets it again when its setup card is the one primary action
   const q = $<HTMLInputElement>("#study-q").value.trim();
   paintSync();
@@ -1881,6 +1887,7 @@ function renderHome() {
   else renderDownloads(body);
   if (hubRow) body.insertAdjacentHTML("afterbegin", hubRow);
   // the Set up card lives on Today (renderToday) and in Settings → Sync, not in every section
+  if (tab !== "notes") placeBooks(); // the books go back to the Books overlay when Library's top is not showing
 }
 
 // ---- Today: what to do next ---------------------------------------------------------------------------------
@@ -2098,7 +2105,16 @@ function renderNotesTree(body: HTMLElement) {
     if (rec) html += `<h3 class="st-h">Recent</h3>${rec}`;
     if (studyRoots().some((f) => folders.has(f))) html += `<h3 class="st-h">Study</h3>`;
     for (const f of studyRoots()) if (folders.has(f)) html += folderRow(f, folders.get(f)!);
-    html += `<button class="st-row" data-act="books"><span class="st-row-main"><span class="st-row-title">${icon("book")} Books</span><span class="st-row-sub">Your books, Drive libraries and folders on this device</span></span><span class="st-chev" aria-hidden="true">›</span></button>`;
+    // the books themselves, on this screen (main.ts draws them into #books-pane, moved here below)
+    const bv = (() => {
+      try {
+        return localStorage.getItem("books:view") === "list" ? "list" : "grid";
+      } catch {
+        return "grid";
+      }
+    })();
+    html += `<div class="st-h bk-head"><span>Books</span><span class="bk-tools">
+      <span class="bk-view" role="group" aria-label="Show books as"><button class="chip ${bv === "grid" ? "on" : ""}" data-bview="grid" aria-pressed="${bv === "grid"}">Grid</button><button class="chip ${bv === "list" ? "on" : ""}" data-bview="list" aria-pressed="${bv === "list"}">List</button></span></span></div><div id="books-slot"></div>`;
     const more = [...folders].filter(([f]) => !studyRoots().includes(f)).sort((a, b) => a[0].localeCompare(b[0]));
     if (more.length || files.length) html += `<h3 class="st-h">More</h3>`;
     for (const [f, n] of more) html += folderRow(f, n);
@@ -2115,6 +2131,24 @@ function renderNotesTree(body: HTMLElement) {
     html += `<button class="st-row" data-page="${esc(p.path)}"><span class="st-row-main"><span class="st-row-title">${icon("page")} ${esc(p.title)}</span><span class="st-row-sub">interactive page</span></span></button>`;
   if (!html) html = `<p class="st-note">This folder is empty.</p>`;
   body.innerHTML = html;
+  placeBooks();
+}
+
+/** Put the books (#books-pane) on Library's main screen when it is showing, else back in the Books overlay. */
+let booksPane: HTMLElement | null = null;
+/** Take the books out of Library's main screen before it is drawn again (innerHTML would throw them away). */
+function parkBooks() {
+  booksPane ||= document.getElementById("books-pane");
+  if (booksPane && booksPane.closest("#study-body")) document.getElementById("library")?.appendChild(booksPane);
+}
+function placeBooks() {
+  const pane = (booksPane ||= document.getElementById("books-pane"));
+  const slot = document.getElementById("books-slot");
+  if (!pane) return;
+  if (slot && slot.isConnected) {
+    if (pane.parentElement !== slot) slot.appendChild(pane);
+    window.dispatchEvent(new CustomEvent("reader-books-shown"));
+  } else if (!pane.closest("#library")) document.getElementById("library")?.appendChild(pane);
 }
 
 /** Open a chapter bundle: its note with the Listen bar on top, or the chapter page when it has no note. */
@@ -2755,6 +2789,140 @@ function resolveNote(ref: string): Note | null {
   return noteByStem.get(stem) || null;
 }
 
+// ---- editing a note (like Obsidian's edit mode): the Markdown in a text box, saved to git as one commit ----------
+// Turned on in Settings → Sync for all devices (shared section "edit"); "only pulls" keeps one device read-only.
+// A save goes through only if git still has the copy the edit started from (vault.ts → putNoteFile); otherwise
+// Reader shows that the note changed elsewhere and asks which copy to keep. Unsaved text is kept as a draft.
+const EDIT_KEY = "notes:edit";
+const PULL_KEY = "notes:pullOnly";
+const DRAFT = "note:draft:";
+const editOn = () => localStorage.getItem(EDIT_KEY) === "1";
+const pullOnly = () => localStorage.getItem(PULL_KEY) === "1";
+const canEdit = () => editOn() && !pullOnly() && !!vaultConf();
+let editing: { path: string; sha: string; orig: string; theirs?: { sha: string; text: string } } | null = null;
+let draftTimer = 0;
+function readDraft(path: string): { sha: string; text: string } | null {
+  try {
+    const d = JSON.parse(localStorage.getItem(DRAFT + path) || "null");
+    return d && typeof d.text === "string" && typeof d.sha === "string" ? d : null;
+  } catch {
+    return null;
+  }
+}
+function writeDraft(path: string, sha: string, text: string) {
+  try {
+    localStorage.setItem(DRAFT + path, JSON.stringify({ sha, text, at: Date.now() }));
+  } catch {
+    /* storage full: the text is still in the box */
+  }
+}
+const dropDraft = (path: string) => localStorage.removeItem(DRAFT + path);
+const editorBox = () => document.getElementById("note-editor") as HTMLTextAreaElement | null;
+function paintEditChip() {
+  const b = document.getElementById("study-note-edit");
+  if (!b) return;
+  b.hidden = !canEdit() || !noteOpen?.path.endsWith(".md");
+  b.textContent = editing ? "Done" : "Edit";
+  b.setAttribute("aria-pressed", String(!!editing));
+  b.title = editing ? "Stop editing (changes not saved stay as a draft)" : "Edit this note's text";
+}
+function redrawNote() {
+  const n = noteOpen;
+  if (!n) return;
+  const body = $("#study-note-body");
+  body.innerHTML = renderNote(n);
+  decorate(body, n.path);
+  markSkips(body);
+  applySkips(body);
+}
+function editState(html: string) {
+  const st = document.getElementById("ne-state");
+  if (st) st.innerHTML = html;
+}
+async function startEdit() {
+  const n = noteOpen;
+  if (!n || !canEdit()) return;
+  const src = await noteSource(n.path);
+  if (!src) return toast("This note is not in this device's git copy yet. Sync first (Settings → Sync).");
+  const draft = readDraft(n.path);
+  const useDraft = !!draft && draft.text !== src.text;
+  editing = { path: n.path, sha: useDraft ? draft!.sha : src.sha, orig: src.text };
+  const body = $("#study-note-body");
+  body.innerHTML = `<div class="ne-wrap">
+    <p id="ne-state" class="ne-state" role="status">${useDraft ? "Your unsaved changes from before are back." : ""}</p>
+    <div class="ne-bar"><span class="ne-path">${esc(n.path)}</span><button class="open-btn ghost" data-act="edit-cancel">Cancel</button><button class="open-btn" data-act="edit-save">Save and push</button></div>
+    <textarea id="note-editor" class="ne-text" spellcheck="true" autocapitalize="sentences" aria-label="Text of ${esc(n.title)} (Markdown)"></textarea>
+  </div>`;
+  const ta = editorBox()!;
+  ta.value = useDraft ? draft!.text : src.text;
+  ta.addEventListener("input", () => {
+    clearTimeout(draftTimer);
+    draftTimer = window.setTimeout(() => editing && writeDraft(editing.path, editing.sha, ta.value), 600);
+  });
+  body.scrollTop = 0;
+  paintEditChip();
+  ta.focus({ preventScroll: true });
+}
+/** Leave edit mode. The text stays as a draft when it differs from git, unless `discard`. */
+function endEdit(discard = false) {
+  if (!editing) return;
+  clearTimeout(draftTimer);
+  const ta = editorBox();
+  if (discard || !ta || ta.value === editing.orig) dropDraft(editing.path);
+  else {
+    writeDraft(editing.path, editing.sha, ta.value);
+    toast("Not saved yet: your changes are kept as a draft. Tap Edit to go on.");
+  }
+  editing = null;
+  redrawNote();
+  paintEditChip();
+}
+async function saveEdit(force = false) {
+  const ta = editorBox();
+  if (!editing || !ta) return;
+  const e = editing;
+  const text = ta.value;
+  if (text === e.orig && !force) return endEdit(true);
+  const btns = [...document.querySelectorAll<HTMLButtonElement>(".ne-wrap button")];
+  btns.forEach((b) => (b.disabled = true));
+  editState("Saving to git…");
+  try {
+    const file = e.path.split("/").pop()!.replace(/\.md$/, "");
+    const base = force && e.theirs ? e.theirs.sha : e.sha;
+    await putNoteFile(e.path, text, base, `Edit: ${file} (${cleanDevice(deviceName())})`, force);
+    dropDraft(e.path);
+    const n = noteOpen;
+    renderedNotes.delete(e.path);
+    if (n && n.path === e.path) {
+      n.text = text;
+      n.title = text.match(/^# (.+)$/m)?.[1].trim() || n.title;
+      $("#study-note-title").textContent = n.title;
+    }
+    editing = null;
+    redrawNote();
+    paintEditChip();
+    toast("Saved and pushed to git.");
+    void refreshLibrary().catch(() => {}); // the commit moved the branch: the index, cards and tests follow
+  } catch (err: any) {
+    btns.forEach((b) => (b.disabled = false));
+    writeDraft(e.path, e.sha, text);
+    if (err instanceof NoteConflict) {
+      e.theirs = { sha: err.sha, text: err.theirs };
+      editState(`<b>This note changed on another device since you opened it.</b> Nothing was saved; your text is kept.
+        <span class="ne-choice"><button class="open-btn" data-act="edit-mine">Keep mine (replace theirs)</button><button class="open-btn ghost" data-act="edit-theirs">Take theirs (drop mine)</button></span>`);
+    } else editState(`<b>Not saved.</b> ${esc(err?.message || String(err))} Your text is kept as a draft.`);
+  }
+}
+function takeTheirs() {
+  const ta = editorBox();
+  if (!editing?.theirs || !ta) return;
+  ta.value = editing.theirs.text;
+  editing = { path: editing.path, sha: editing.theirs.sha, orig: editing.theirs.text };
+  dropDraft(editing.path);
+  if (noteOpen && noteOpen.path === editing.path) (noteOpen.text = editing.orig), renderedNotes.delete(editing.path);
+  editState("This is the newer copy from git. Edit it, or Cancel.");
+}
+
 function openNote(ref: string, opts: { heading?: string; sid?: string; find?: string } = {}) {
   const n = resolveNote(ref);
   if (!n) {
@@ -2765,6 +2933,7 @@ function openNote(ref: string, opts: { heading?: string; sid?: string; find?: st
   }
   pushRecent(n.path);
   const body = $("#study-note-body");
+  if (editing) endEdit();
   if (noteOpen !== n) {
     noteOpen = n;
     body.innerHTML = renderNote(n);
@@ -2788,6 +2957,7 @@ function openNote(ref: string, opts: { heading?: string; sid?: string; find?: st
   show("note");
   paintFollow();
   paintBundleBar(n.path);
+  paintEditChip();
   requestAnimationFrame(() => {
     let target: HTMLElement | null = null;
     if (opts.sid) target = findSubtopic(body, opts.sid);
@@ -3281,6 +3451,10 @@ function groupHtml(id: Group): string {
       <button class="open-btn" data-act="vault-save">Save and sync</button>
       ${vaultConf() ? `<button class="open-btn ghost" data-act="vault-forget">Forget repository</button>` : ""}
     </div>
+    <h3 class="set-h">Editing notes</h3>
+    <label class="st-check"><input type="checkbox" data-act="edit-toggle" ${editOn() ? "checked" : ""} ${vaultConf() ? "" : "disabled"}> Edit notes in Reader, on all your devices</label>
+    <label class="st-check"><input type="checkbox" data-act="pull-toggle" ${pullOnly() ? "checked" : ""}> This device only pulls: it never sends note changes</label>
+    <p class="st-note">${!vaultConf() ? "Needs the notes from git (above)." : !editOn() ? "Notes are read-only. Turn editing on to get an Edit button on every note." : pullOnly() ? "This device reads notes and never changes them; the other devices can still edit." : "Each save is one commit to git. If the note changed on another device first, Reader asks which copy to keep."}</p>
     <h3 class="set-h">Progress</h3>
     <input class="st-input" id="progress-device" placeholder="device name" value="${esc(cleanDevice(deviceName()))}" autocomplete="off" spellcheck="false" aria-label="Device name">
     <label class="st-check"><input type="checkbox" data-act="progress-toggle" ${progressOn() ? "checked" : ""} ${vaultConf() ? "" : "disabled"}> Save progress to git as <code>${esc(progressFolder())}/${esc(cleanDevice(deviceName()))}.md</code></label>
@@ -3424,7 +3598,7 @@ async function onClick(e: MouseEvent) {
   if (onTestClick(e.target as HTMLElement)) return;
   if (onSkipClick(e.target as HTMLElement)) return;
   const el = (e.target as HTMLElement).closest<HTMLElement>(
-    "[data-group],[data-section],[data-view],[data-practice-folder],[data-act],[data-notefont],[data-codefont],[data-scheme],[data-notesize],[data-outline],[data-problem],[data-runlang],[data-runlimit],[data-tick],[data-plan-block],[data-area],[data-review],[data-grade],.mmd,[data-chapter],[data-bundle],[data-note],[data-page],[data-folder],[data-play],[data-get],[data-rm],[data-seek],[data-sidnote],[data-pick],[data-upnext],[data-setvoice],a.wl",
+    "[data-group],[data-section],[data-view],[data-practice-folder],[data-act],[data-notefont],[data-codefont],[data-scheme],[data-notesize],[data-outline],[data-problem],[data-runlang],[data-runlimit],[data-tick],[data-plan-block],[data-area],[data-review],[data-grade],.mmd,[data-chapter],[data-bundle],[data-bview],[data-note],[data-page],[data-folder],[data-play],[data-get],[data-rm],[data-seek],[data-sidnote],[data-pick],[data-upnext],[data-setvoice],a.wl",
   );
   if (!el) return;
   const d = el.dataset;
@@ -3535,6 +3709,11 @@ async function onClick(e: MouseEvent) {
   if (d.scheme) return setNoteLook({ scheme: d.scheme }), openSheet();
   if (d.notesize) return setNoteLook({ size: Math.max(13, Math.min(24, noteLook().size + Number(d.notesize))) }), openSheet();
   if (d.act === "note-skip") return toggleSkipPanel();
+  if (d.act === "note-edit") return void (editing ? endEdit() : startEdit());
+  if (d.act === "edit-cancel") return endEdit(true);
+  if (d.act === "edit-save") return void saveEdit();
+  if (d.act === "edit-mine") return void saveEdit(true);
+  if (d.act === "edit-theirs") return takeTheirs();
   if (d.act === "note-outline") {
     const toc = $("#study-note-toc");
     const btn = $("#study-note-outline");
@@ -3634,6 +3813,14 @@ async function onClick(e: MouseEvent) {
   }
   if (d.chapter) return openChapter(d.chapter);
   if (d.bundle) return openBundle(d.bundle);
+  if (d.bview) {
+    try {
+      localStorage.setItem("books:view", d.bview);
+    } catch {
+      /* private mode */
+    }
+    return renderHome();
+  }
   if (d.folder !== undefined && !d.note) {
     notesFolder = d.folder;
     return renderHome();
@@ -3786,6 +3973,13 @@ export function initStudy() {
       renderHome();
       return;
     }
+    if (inp.dataset.act === "edit-toggle" || inp.dataset.act === "pull-toggle") {
+      localStorage.setItem(inp.dataset.act === "edit-toggle" ? EDIT_KEY : PULL_KEY, inp.checked ? "1" : "0");
+      if (inp.dataset.act === "edit-toggle") void syncShared(); // the other devices follow; pull-only stays on this device
+      paintEditChip();
+      openSheet();
+      return;
+    }
     if (inp.dataset.act === "progress-toggle") {
       localStorage.setItem("progress:write", inp.checked ? "1" : "0");
       if (inp.checked) {
@@ -3840,6 +4034,11 @@ export function initStudy() {
   window.addEventListener("message", onPageMessage);
   window.addEventListener("reader-shelves-changed", () => void syncShared()); // a Drive library added or removed
   window.addEventListener("reader-bundles-changed", () => void syncShared()); // a book bundle changed in the app
+  window.addEventListener("reader-books-focus", () => {
+    notesFolder = "";
+    $<HTMLInputElement>("#study-q").value = "";
+    setTimeout(() => document.querySelector(".bk-head")?.scrollIntoView({ block: "start" }), 300);
+  });
   $("#study-q").addEventListener("keydown", (e) => {
     if ((e as KeyboardEvent).key === "Enter" && lib && openExactId($<HTMLInputElement>("#study-q").value)) e.preventDefault();
   });

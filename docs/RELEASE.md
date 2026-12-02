@@ -98,7 +98,7 @@ Any APK build (`release.sh`, `npm run tauri android build`, debug or release) al
 | Target | Command | Output |
 |---|---|---|
 | Android, debug | `npm run tauri android build -- --apk --debug --target aarch64` | `src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk` |
-| Android, release | `npm run tauri android build -- --apk --target aarch64` | `…/apk/universal/release/app-universal-release.apk` (+ `.aab` without `--apk`) |
+| Android, release | `npm run tauri android build -- --apk --target aarch64` | `…/apk/universal/release/app-universal-release.apk` (+ `.aab` without `--apk`). Always pass `--target aarch64`: without it the APK holds four CPU types (arm64, arm, x86, x86_64) and is about 100 MB instead of about 28 MB. Every phone since about 2017 is arm64 |
 | macOS | `npm run tauri build && ./release/install-mac.sh` | `/Applications/Reader.app` — the only copy (the build's `src-tauri/target/release/bundle/macos/Reader.app` is moved there). Never open the build's copy: that makes a second Reader |
 | iOS / iPad | `npm run tauri ios build` (Xcode) | `src-tauri/gen/apple/build/…` |
 | Windows / Linux | `npm run tauri build` on that OS | NSIS / MSI · AppImage / deb / rpm |

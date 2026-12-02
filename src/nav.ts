@@ -58,15 +58,10 @@ export function goTab(t: Tab | "notes" | "listen") {
   void hooks.openSection(t);
 }
 
-/** Books, inside Library: the book library screen, with a back arrow to Library. */
+/** Books are on the Library's main screen (study.ts → renderNotesTree): go there. */
 export function openBooks() {
-  cur = "library";
-  setReading(false);
-  paint();
-  if (!hooks) return;
-  document.body.dataset.books = "1";
-  hooks.closeSections();
-  hooks.showLibrary();
+  window.dispatchEvent(new CustomEvent("reader-books-focus")); // study.ts: Library's top, scrolled to Books
+  goTab("library");
 }
 export const booksOpen = () => document.body.dataset.books === "1";
 export function closeBooks() {

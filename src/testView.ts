@@ -102,10 +102,12 @@ interface Opts {
 }
 const opts: Opts = { kinds: [], count: 20, focus: "all", pyqOnly: false, ...load<Partial<Opts>>(OPT_KEY, {}) };
 
+let areaNames: Record<string, string> = {}; // vault folder → its short name (config "areas"), set by study.ts
+export const setAreaNames = (m: Record<string, string>) => void (areaNames = m);
 export function subjectOf(path: string): string {
   const p = path.split("/");
   const s = p.length > 2 ? p[1] : p.length > 1 ? p[0] : "Other";
-  return s.replace(/^faang-staff-engineer-prep$/, "FAANG").replace(/-/g, " ").replace(/^./, (c) => c.toUpperCase());
+  return (areaNames[s] || s).replace(/-/g, " ").replace(/^./, (c) => c.toUpperCase());
 }
 
 // ---- the session -------------------------------------------------------------------------------------------------

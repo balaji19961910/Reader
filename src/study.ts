@@ -57,7 +57,7 @@ import { LOCAL_LANGS, remoteInfo, runLocal, runRemote, warmPython, type Drivers,
 import { destroyEditor, editorCode, hasEditor, mountEditor, setEditorCode } from "./practiceEditor";
 import { undoable } from "./undo";
 import { parseQuestions, type Question } from "./questions";
-import { applySync as applyTestSync, initTests, localDrafts, onTestClick, ownResults, onTestInput, onTestKey, onTestSubmit, renderTestHome, testNote } from "./testView";
+import { applySync as applyTestSync, initTests, setAreaNames, localDrafts, onTestClick, ownResults, onTestInput, onTestKey, onTestSubmit, renderTestHome, testNote } from "./testView";
 import { DIFF_CLASS, LANG_EXT, LANG_NAME, problemsByNote, problemsFrom, show as showValue, signatureText, type Problem } from "./practice";
 import { cleanDevice, deviceName, fingerprint, localTicks, mergeTicks, parseProgress, renderProgress, setDeviceName, setTick, type ProgressData } from "./progress";
 import {
@@ -1037,6 +1037,7 @@ function libraryFromVault(v: VaultData): Library {
   const cfgText = v.files[configPathIn(v.files)]?.text;
   const vc = JSON.parse(cfgText || "{}") as VaultConfig;
   vaultCfg = vc;
+  setAreaNames(Object.fromEntries((vc.areas || []).map((a) => [a.folder, a.id])));
   setVaultBundles(v.files[".reader/bundles.json"]?.text);
   // Drive folders of books you add yourself ("library": true): listed in the Library, downloaded when opened
   setShelfFolders((vc?.sources?.drive || []).filter((s) => s.library).map((s) => ({ id: s.id, folder: s.folder, types: s.types })));
@@ -1726,7 +1727,22 @@ export function studyBack(): boolean {
     sheet.hidden = true;
     return true;
   }
-  if (stack.length <= 1) return false; // a section's top: src/nav.ts decides (Today, then close the app)
+  if (stack.length <= 1) {
+    // Library: back goes up one folder at a time before it leaves the section
+    if (section === "library" && notesFolder) {
+      notesFolder = notesFolder.includes("/") ? notesFolder.slice(0, notesFolder.lastIndexOf("/")) : "";
+      renderHome();
+      return true;
+    }
+    // a search: back clears it first
+    const q = $<HTMLInputElement>("#study-q");
+    if (q.value) {
+      q.value = "";
+      renderHome();
+      return true;
+    }
+    return false; // a section's top: src/nav.ts decides (Today, then close the app)
+  }
   stack.pop();
   const prev = stack[stack.length - 1];
   stack.pop();
@@ -1960,7 +1976,7 @@ function renderChapters(body: HTMLElement) {
   const L = lib!;
   let html = "";
   const cur = st.track ? trackIndex.get(st.track) : undefined;
-  if (cur && (!area || (cur.chapter.note ? areaOfPath(cur.chapter.note) === area : area === "UPSC"))) {
+  if (cur && (!area || (cur.chapter.note ? areaOfPath(cur.chapter.note) === area : area === (vaultCfg?.areas?.find((a) => a.chapterTable)?.id || "")))) {
     const p = positions[cur.track.id];
     html += `<div class="st-continue">
       <div class="st-cont-label">Continue</div>
@@ -1975,7 +1991,7 @@ function renderChapters(body: HTMLElement) {
       if (c) html += chapterRow(c);
     }
   }
-  const inArea = L.chapters.filter((c) => !area || (c.note ? areaOfPath(c.note) === area : area === "UPSC"));
+  const inArea = L.chapters.filter((c) => !area || (c.note ? areaOfPath(c.note) === area : area === (vaultCfg?.areas?.find((a) => a.chapterTable)?.id || "")));
   const subjects = [...new Set([...inArea].sort((a, b) => a.order - b.order).map((c) => c.subject))];
   for (const s of subjects) {
     html += `<h3 class="st-h">${esc(s)}</h3>`;
@@ -2015,9 +2031,12 @@ function recentRows(max: number): string {
 // ---- Library: everything you study, as folders (DESIGN.md) --------------------------------------------------------
 // Root: UPSC, FAANG, Books and the vault's other folders. Inside a folder: its chapter bundles first (the note, its
 // audio, the book pages, interactive pages and Test, opened together), then subfolders, notes and pages.
-const FOLDER_NAMES: Record<string, string> = { "faang-staff-engineer-prep": "FAANG" };
-const STUDY_ROOTS = ["UPSC", "faang-staff-engineer-prep"]; // shown first, then Books, then the rest
-const folderLabel = (f: string) => FOLDER_NAMES[f] || f;
+// The study areas come from the vault's own .reader/config.json ("areas": id, title, folder), so any vault gets its
+// own Study section: here UPSC and FAANG (folder faang-staff-engineer-prep, shown by its id).
+const studyRoots = () => (vaultCfg?.areas || []).map((a) => a.folder).filter(Boolean);
+const folderLabel = (f: string) => vaultCfg?.areas?.find((a) => a.folder === f)?.id || f;
+/** The area that holds chapters with no note of their own (audio only): the one with the chapter table, else the first. */
+const audioArea = () => (vaultCfg?.areas || []).find((a) => a.chapterTable)?.folder || studyRoots()[0] || "";
 /** A chapter's folder in the vault: the folder of its note ("" when it has none). */
 const chapterFolder = (c: Chapter) => (c.note ? c.note.split("/").slice(0, -1).join("/") : "");
 /** The chapter whose note this is, when it is a chapter note. */
@@ -2060,7 +2079,7 @@ function renderNotesTree(body: HTMLElement) {
     else if (!chapterPages.has(p.path.toLowerCase()) && !chapterPages.has(p.path.split("/").pop()!.toLowerCase())) pages.push(p);
   }
   const bundles = L.chapters
-    .filter((c) => (notesFolder ? chapterFolder(c) === notesFolder : false) || (notesFolder === "UPSC" && !c.note))
+    .filter((c) => (notesFolder ? chapterFolder(c) === notesFolder : false) || (!!notesFolder && notesFolder === audioArea() && !c.note))
     .sort((a, b) => a.order - b.order);
   const crumbs = ["Library", ...(notesFolder ? notesFolder.split("/") : [])];
   let html = "";
@@ -2077,10 +2096,10 @@ function renderNotesTree(body: HTMLElement) {
   if (!notesFolder) {
     const rec = recentRows(4);
     if (rec) html += `<h3 class="st-h">Recent</h3>${rec}`;
-    html += `<h3 class="st-h">Study</h3>`;
-    for (const f of STUDY_ROOTS) if (folders.has(f)) html += folderRow(f, folders.get(f)!);
+    if (studyRoots().some((f) => folders.has(f))) html += `<h3 class="st-h">Study</h3>`;
+    for (const f of studyRoots()) if (folders.has(f)) html += folderRow(f, folders.get(f)!);
     html += `<button class="st-row" data-act="books"><span class="st-row-main"><span class="st-row-title">${icon("book")} Books</span><span class="st-row-sub">Your books, Drive libraries and folders on this device</span></span><span class="st-chev" aria-hidden="true">›</span></button>`;
-    const more = [...folders].filter(([f]) => !STUDY_ROOTS.includes(f)).sort((a, b) => a[0].localeCompare(b[0]));
+    const more = [...folders].filter(([f]) => !studyRoots().includes(f)).sort((a, b) => a[0].localeCompare(b[0]));
     if (more.length || files.length) html += `<h3 class="st-h">More</h3>`;
     for (const [f, n] of more) html += folderRow(f, n);
   } else {

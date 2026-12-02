@@ -16,6 +16,8 @@ you can run: Python and JavaScript on the device, Java and Rust on the Mac. It w
 | [docs/RELEASE.md](docs/RELEASE.md) | Versioning, building, signing and shipping |
 | [docs/ENHANCEMENTS.md](docs/ENHANCEMENTS.md) | Planned work and ideas (not built yet) |
 | [docs/FEATURES.md](docs/FEATURES.md) | Reader feature list and changelog |
+| [DESIGN.md](DESIGN.md) | Design direction: identity, dials, palette, type, shape, icons, copy. Every UI change follows it |
+| [anti-slop/](anti-slop/) | antislop audits and their follow-up reports |
 
 ---
 

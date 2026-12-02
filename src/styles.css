@@ -2113,7 +2113,7 @@ body.reading { --tab-h: 0px; --nav-w: 0px; }
   height: calc(var(--tab-h) + var(--safe-b));
   padding-bottom: var(--safe-b);
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(3, 1fr); /* Today, Library, Review */
   background: var(--chrome-bg);
   color: var(--chrome-fg);
   border-top: 1px solid var(--chrome-border);
@@ -2476,3 +2476,19 @@ span.sk-ans { display: inline; }
 .ic { width: 1.15em; height: 1.15em; vertical-align: -0.2em; flex: none; display: inline-block; }
 /* 11: the card parts that open something show where keyboard focus is */
 .book-card [role="button"]:focus-visible, .book-card[role="button"]:focus-visible, .folder-name[role="button"]:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 3px; }
+
+/* ---- Library: chapter bundles and the Listen bar on a chapter note (DESIGN.md) ---- */
+.st-bundle { display: flex; align-items: center; gap: var(--sp-1); border-bottom: 1px solid var(--chrome-border); }
+.st-bundle > .st-row { flex: 1; min-width: 0; border-bottom: 0; }
+.st-bundle-play { flex: 0 0 auto; width: var(--hit); height: var(--hit); border-radius: 50%; background: var(--accent); color: #fff; }
+.st-bundle-play:hover { background: var(--accent); filter: brightness(1.08); }
+.st-bundle-play svg { width: 22px; height: 22px; }
+.nb-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); padding: var(--sp-2) 0 var(--sp-3); border-bottom: 1px solid var(--chrome-border); margin-bottom: var(--sp-2); }
+.nb-bar[hidden] { display: none; }
+.nb-bar .nb-play { display: inline-flex; align-items: center; gap: var(--sp-2); min-height: var(--hit); width: auto; padding: 0 var(--sp-4); }
+.nb-bar .nb-play svg { width: 20px; height: 20px; }
+.nb-meta { font-size: var(--fs-sm); color: color-mix(in srgb, currentColor calc(var(--o-muted) * 100%), transparent); flex: 1 1 140px; }
+.nb-bar .chip { min-height: var(--hit); border-radius: var(--r-md); width: auto; }
+/* Books, inside Library: the back arrow returns to Library */
+#lib-back { flex: 0 0 auto; }
+.nb-bar .chip { flex: 0 0 auto; white-space: nowrap; }

@@ -62,7 +62,7 @@ import {
 } from "./cloud";
 import { registerGoogleDrive } from "./gdrive";
 import { closeSections, initStudy, openSection, studyBack } from "./study";
-import { goTab, initNav, isReading, navBack, setReading } from "./nav";
+import { closeBooks, initNav, isReading, navBack, openBooks, setReading } from "./nav";
 import { BUILD_ID, initWebApp, isWebApp } from "./webApp";
 void initWebApp();
 import {
@@ -3934,7 +3934,7 @@ const showLibraryView = () => {
   scrim.classList.remove("show"); // the Library is a section, not a panel over the book: nothing to dim
   void refreshLibrary();
 };
-const openLibrary = () => goTab("library");
+const openLibrary = () => openBooks(); // closing a book goes back to Books, inside Library
 const openSettings = () => openOverlay(settingsEl);
 
 // In-app user guide. Content adapts to the platform (desktop / Android / iOS / web).
@@ -4399,6 +4399,7 @@ function wireUi() {
   $("#btn-search").addEventListener("click", openSearch);
   $("#btn-bookmark").addEventListener("click", addBookmark);
   $("#btn-library").addEventListener("click", openLibrary);
+  $("#lib-back").addEventListener("click", () => closeBooks());
   $("#btn-help").addEventListener("click", openHelp);
   $("#btn-back-help").addEventListener("click", openLibrary);
   $("#btn-sync").addEventListener("click", openSyncSheet);
@@ -4688,7 +4689,7 @@ function wireUi() {
   wireSync();
   wireCodeView();
   initStudy();
-  // sections: Today, Library, Notes, Listen, Review, Settings (src/nav.ts)
+  // sections: Today, Library (with Books inside), Review, Settings (src/nav.ts)
   initNav(
     {
       showLibrary: showLibraryView,

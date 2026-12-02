@@ -38,7 +38,7 @@ import { getBook as dbGetBook, listBooks } from "./db";
 import { localItems, readAll as readFolderBook } from "./localSources";
 import { mergeShared, type SharedFile } from "./sharedSettings";
 import { neighbour, setOf } from "./audioVariants";
-import { goTab, isReading, type Tab } from "./nav";
+import { goTab, isReading, openBooks, type Tab } from "./nav";
 import { alternatives, choiceOf, choose, mapPosition, typeOf, variantLabel, variantOf, type Choice } from "./audioVariants";
 /** Books in the app plus books in this device's folders (not yet opened), for the device's file list. */
 async function allLocalBooks() {
@@ -1566,12 +1566,11 @@ type View = "today" | "plan" | "chapters" | "notes" | "review" | "test" | "downl
 let tab: View = "today";
 // The app's sections (src/nav.ts). Each shows one or more views of the Study library, chosen with chips under the
 // search box; the area chips (All, UPSC, FAANG) filter every view except Today.
-type Section = "today" | "notes" | "listen" | "review";
+type Section = "today" | "library" | "review";
 let section: Section = "today";
 const SECTION_VIEWS: Record<Section, { title: string; search: string; views: [View, string][] }> = {
   today: { title: "Today", search: "Search notes, chapters or an ID (pol4-02, C05)…", views: [["today", "Today"]] },
-  notes: { title: "Notes", search: "Search notes or an ID (pol4-02)…", views: [["notes", "Notes"]] },
-  listen: { title: "Listen", search: "Search chapters and parts…", views: [["chapters", "Chapters"], ["downloads", "On this device"]] },
+  library: { title: "Library", search: "Search everything, or an ID (pol4-02, C05)…", views: [["notes", "Library"]] },
   review: { title: "Review", search: "Search cards, questions and problems…", views: [["review", "Cards"], ["test", "Test"], ["practice", "Practice"], ["plan", "Plan"]] },
 };
 const viewOf = (s: Section): View => {
@@ -1662,6 +1661,7 @@ export async function openSection(s: Section | "settings") {
     await openStudy(false);
     return openSettings();
   }
+  if (s === "library" && section === "library") notesFolder = ""; // Library again: back to its top
   section = s;
   tab = viewOf(s);
   $<HTMLInputElement>("#study-q").value = "";
@@ -1822,7 +1822,7 @@ function renderHome() {
   tabsEl.innerHTML = sv.views
     .map(([v, label]) => `<button class="chip ${v === tab ? "on" : ""}" data-view="${v}" role="tab" aria-selected="${v === tab}">${esc(v === "downloads" ? hereName().replace("on this", "On this") : label)}</button>`)
     .join("");
-  $("#study-areas").hidden = section === "today";
+  $("#study-areas").hidden = section === "today" || section === "library"; // Library's folders already split UPSC and FAANG
   const body = $("#study-body");
   body.classList.remove("has-setup"); // Today sets it again when its setup card is the one primary action
   const q = $<HTMLInputElement>("#study-q").value.trim();
@@ -1893,7 +1893,7 @@ async function renderToday(body: HTMLElement) {
       parts.push(`<div class="td-group"><div class="td-head"><span>Today's plan</span><button class="linkish" data-section="review" data-view="plan">Full plan</button></div>${items.map((x) => itemButton(x.next!)).join("")}</div>`);
   }
   const rec = recentRows(3);
-  if (rec) parts.push(`<div class="td-group"><div class="td-head"><span>Recent notes</span><button class="linkish" data-section="notes">All notes</button></div>${rec}</div>`);
+  if (rec) parts.push(`<div class="td-group"><div class="td-head"><span>Recent notes</span><button class="linkish" data-section="library">Library</button></div>${rec}</div>`);
   // cards due
   if (cards.length) {
     const d = dueCount(cards);
@@ -2001,40 +2001,126 @@ function recentRows(max: number): string {
     .join("");
 }
 
+// ---- Library: everything you study, as folders (DESIGN.md) --------------------------------------------------------
+// Root: UPSC, FAANG, Books and the vault's other folders. Inside a folder: its chapter bundles first (the note, its
+// audio, the book pages, interactive pages and Test, opened together), then subfolders, notes and pages.
+const FOLDER_NAMES: Record<string, string> = { "faang-staff-engineer-prep": "FAANG" };
+const STUDY_ROOTS = ["UPSC", "faang-staff-engineer-prep"]; // shown first, then Books, then the rest
+const folderLabel = (f: string) => FOLDER_NAMES[f] || f;
+/** A chapter's folder in the vault: the folder of its note ("" when it has none). */
+const chapterFolder = (c: Chapter) => (c.note ? c.note.split("/").slice(0, -1).join("/") : "");
+/** The chapter whose note this is, when it is a chapter note. */
+const chapterOfNote = (path: string) => lib?.chapters.find((c) => c.note === path) || null;
+
+function bundleRow(c: Chapter): string {
+  const t = pickTrack(c, cfg.voice, chosen[c.key]);
+  const si = t ? setInfo(c, t) : null;
+  const pct = Math.round((si && si.files.length > 1 ? si.pct : progressOf(t)) * 100);
+  const voices = new Set(c.tracks.map((x) => x.voice)).size;
+  const parts = [c.note ? "Note" : "", t ? `${voices} voice${voices === 1 ? "" : "s"} · ${fmt(si && si.files.length > 1 ? si.total : t.duration)}` : "", c.pages.length ? `${c.pages.length} page${c.pages.length === 1 ? "" : "s"}` : ""].filter(Boolean);
+  const playing = !!now && now.chapter.key === c.key && now.playing;
+  return `<div class="st-bundle">
+    <button class="st-row" data-bundle="${esc(c.key)}"><span class="st-row-main"><span class="st-row-title">${icon("book")} ${esc(c.title)}</span>
+      <span class="st-row-sub">${esc(parts.join(" · "))}${pct ? ` · ${pct}% heard` : ""}</span>
+      ${t ? `<span class="st-bar"><span style="width:${pct}%"></span></span>` : ""}</span></button>
+    ${t ? `<button class="icon-btn st-bundle-play" data-play="${esc(t.id)}" aria-label="${playing ? "Playing" : "Listen to"} ${esc(c.title)}" title="Listen">${playing ? ICON.pause : ICON.play}</button>` : ""}
+  </div>`;
+}
+
 function renderNotesTree(body: HTMLElement) {
   const L = lib!;
   const prefix = notesFolder ? notesFolder + "/" : "";
+  const chapterNotes = new Set(L.chapters.map((c) => c.note).filter(Boolean) as string[]);
+  const chapterPages = new Set(L.chapters.flatMap((c) => c.pages.map((p) => p.toLowerCase())));
   const folders = new Map<string, number>();
+  const folderPages = new Map<string, number>();
   const files: Note[] = [];
   const pages: Page[] = [];
   for (const n of L.notes) {
     if (!n.path.startsWith(prefix)) continue;
     const rest = n.path.slice(prefix.length).split("/");
     if (rest.length > 1) folders.set(rest[0], (folders.get(rest[0]) || 0) + 1);
-    else files.push(n);
+    else if (!chapterNotes.has(n.path)) files.push(n);
   }
   for (const p of L.pages) {
     if (!p.path.startsWith(prefix)) continue;
     const rest = p.path.slice(prefix.length).split("/");
-    if (rest.length > 1) folders.set(rest[0], folders.get(rest[0]) || 0);
-    else pages.push(p);
+    if (rest.length > 1) (folders.set(rest[0], folders.get(rest[0]) || 0), folderPages.set(rest[0], (folderPages.get(rest[0]) || 0) + 1));
+    else if (!chapterPages.has(p.path.toLowerCase()) && !chapterPages.has(p.path.split("/").pop()!.toLowerCase())) pages.push(p);
   }
-  const crumbs = ["All", ...(notesFolder ? notesFolder.split("/") : [])];
-  const rec = crumbs.length < 2 ? recentRows(5) : "";
-  let html = rec ? `<h3 class="st-h">Recent</h3>${rec}<h3 class="st-h">All notes</h3>` : "";
-  html += crumbs.length < 2 ? "" : `<nav class="st-crumbs">${crumbs
-    .map((c, i) => `<button data-folder="${esc(crumbs.slice(1, i + 1).join("/"))}">${esc(c)}</button>`)
-    .join("<span>›</span>")}</nav>`;
-  for (const [f, n] of [...folders].sort((a, b) => a[0].localeCompare(b[0])))
-    html += `<button class="st-row" data-folder="${esc(prefix + f)}"><span class="st-row-main"><span class="st-row-title">${icon("folder")} ${esc(f)}</span><span class="st-row-sub">${n} note${n === 1 ? "" : "s"}</span></span><span class="st-chev" aria-hidden="true">›</span></button>`;
+  const bundles = L.chapters
+    .filter((c) => (notesFolder ? chapterFolder(c) === notesFolder : false) || (notesFolder === "UPSC" && !c.note))
+    .sort((a, b) => a.order - b.order);
+  const crumbs = ["Library", ...(notesFolder ? notesFolder.split("/") : [])];
+  let html = "";
+  if (crumbs.length > 1)
+    html += `<nav class="st-crumbs" aria-label="Folder">${crumbs.map((c, i) => `<button data-folder="${esc(crumbs.slice(1, i + 1).join("/"))}">${esc(i ? folderLabel(c) : c)}</button>`).join("<span aria-hidden=\"true\">›</span>")}</nav>`;
+  const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+  const folderRow = (f: string, n: number, sub?: string) => {
+    const path = prefix + f;
+    const nCh = L.chapters.filter((c) => chapterFolder(c) === path || chapterFolder(c).startsWith(path + "/")).length;
+    const np = folderPages.get(f) || 0;
+    const auto = [nCh ? plural(nCh, "chapter") : "", n ? plural(n, "note") : "", np ? plural(np, "page") : ""].filter(Boolean).join(" · ") || "empty";
+    return `<button class="st-row" data-folder="${esc(path)}"><span class="st-row-main"><span class="st-row-title">${icon("folder")} ${esc(folderLabel(f))}</span><span class="st-row-sub">${sub || auto}</span></span><span class="st-chev" aria-hidden="true">›</span></button>`;
+  };
+  if (!notesFolder) {
+    const rec = recentRows(4);
+    if (rec) html += `<h3 class="st-h">Recent</h3>${rec}`;
+    html += `<h3 class="st-h">Study</h3>`;
+    for (const f of STUDY_ROOTS) if (folders.has(f)) html += folderRow(f, folders.get(f)!);
+    html += `<button class="st-row" data-act="books"><span class="st-row-main"><span class="st-row-title">${icon("book")} Books</span><span class="st-row-sub">Your books, Drive libraries and folders on this device</span></span><span class="st-chev" aria-hidden="true">›</span></button>`;
+    const more = [...folders].filter(([f]) => !STUDY_ROOTS.includes(f)).sort((a, b) => a[0].localeCompare(b[0]));
+    if (more.length || files.length) html += `<h3 class="st-h">More</h3>`;
+    for (const [f, n] of more) html += folderRow(f, n);
+  } else {
+    if (bundles.length) html += `<h3 class="st-h">Chapters</h3>${bundles.map(bundleRow).join("")}`;
+    const fl = [...folders].sort((a, b) => a[0].localeCompare(b[0]));
+    if (fl.length && bundles.length) html += `<h3 class="st-h">Folders</h3>`;
+    for (const [f, n] of fl) html += folderRow(f, n);
+    if ((files.length || pages.length) && (bundles.length || fl.length)) html += `<h3 class="st-h">Notes and pages</h3>`;
+  }
   for (const n of files.sort((a, b) => a.path.localeCompare(b.path)))
     html += `<button class="st-row" data-note="${esc(n.path)}"><span class="st-row-main"><span class="st-row-title">${esc(n.title)}</span><span class="st-row-sub">${esc(n.path.split("/").pop()!)}</span></span></button>`;
   for (const p of pages.sort((a, b) => a.path.localeCompare(b.path)))
     html += `<button class="st-row" data-page="${esc(p.path)}"><span class="st-row-main"><span class="st-row-title">${icon("page")} ${esc(p.title)}</span><span class="st-row-sub">interactive page</span></span></button>`;
+  if (!html) html = `<p class="st-note">This folder is empty.</p>`;
   body.innerHTML = html;
 }
 
+/** Open a chapter bundle: its note with the Listen bar on top, or the chapter page when it has no note. */
+function openBundle(key: string) {
+  const c = lib?.chapters.find((x) => x.key === key);
+  if (!c) return;
+  if (c.note && resolveNote(c.note)) openNote(c.note, { heading: c.heading || undefined });
+  else openChapter(key);
+}
+
+/** The Listen bar on a chapter note: play or resume, the voice and length, and the chapter's other parts. */
+function paintBundleBar(path: string) {
+  const bar = $("#study-note-bundle");
+  const c = chapterOfNote(path);
+  const t = c ? pickTrack(c, cfg.voice, chosen[c.key]) : null;
+  if (!c || (!t && !c.pages.length)) {
+    bar.hidden = true;
+    bar.innerHTML = "";
+    return;
+  }
+  bar.hidden = false;
+  const p = t ? positions[t.id] : undefined;
+  const playing = !!now && now.chapter.key === c.key;
+  const resume = p && !p.finished && p.t > 5;
+  bar.innerHTML = `
+    ${t ? `<button class="open-btn nb-play" data-play="${esc(t.id)}">${playing && now!.playing ? ICON.pause : ICON.play} ${playing ? (now!.playing ? "Playing" : "Continue") : resume ? `Resume ${fmt(p!.t)}` : "Listen"}</button>
+    <span class="nb-meta">${esc(t.voice)} · ${esc(trackLabel(t))} · ${fmt(setInfo(c, t)?.total || t.duration)}</span>
+    <button class="chip" data-chapter="${esc(c.key)}">Voices and parts</button>` : ""}
+    ${c.pages.map((pg) => `<button class="chip" data-page="${esc(pg)}">${icon("page")} ${esc(pg.split("/").pop()!.replace(/\.html$/, "").replace(/^.*? Ch \d+ /, ""))}</button>`).join("")}`;
+}
+
 function renderDownloads(body: HTMLElement) {
+  body.innerHTML = downloadsHtml();
+}
+/** The audio files on this device, with Remove (Settings → Storage). */
+function downloadsHtml(): string {
   const ids = Object.keys(downloads).filter((id) => !removing.has(id));
   const total = ids.reduce((n, id) => n + (downloads[id]?.size || 0), 0);
   let html = `<p class="st-note">${mb(total)} of ${mb(cfg.capMB * 1e6)} used · ${ids.length} file(s).
@@ -2051,7 +2137,7 @@ function renderDownloads(body: HTMLElement) {
     html += `<div class="st-dlrow"><span>${esc(info?.chapter.title || "(not in library)")}<br><small>${esc(info ? `${info.track.voice} · ${info.track.kind}${info.track.version ? " " + info.track.version : ""}` : id)} · ${mb(d.size)}${d.manual ? " · kept by you" : ""} · ${Math.round(progressOf(info?.track || null) * 100)}%</small></span>
       <button class="chip" data-rm="${id}">Remove</button></div>`;
   }
-  body.innerHTML = html;
+  return html;
 }
 
 // ---- flashcards -------------------------------------------------------------
@@ -2671,6 +2757,7 @@ function openNote(ref: string, opts: { heading?: string; sid?: string; find?: st
   $("#study-note-practice").innerHTML = `${icon("code")} ${np} problem${np === 1 ? "" : "s"}`;
   show("note");
   paintFollow();
+  paintBundleBar(n.path);
   requestAnimationFrame(() => {
     let target: HTMLElement | null = null;
     if (opts.sid) target = findSubtopic(body, opts.sid);
@@ -2804,7 +2891,7 @@ function onPageMessage(e: MessageEvent) {
     else if (t.kind === "page") openPage(t.path);
     else if (t.kind === "note") openNote(t.path, { heading: t.heading });
     else if (t.kind === "id" && !openExactId(t.q)) {
-      goTab("notes");
+      goTab("library");
       $<HTMLInputElement>("#study-q").value = t.q;
       renderHome();
     }
@@ -2812,7 +2899,14 @@ function onPageMessage(e: MessageEvent) {
 }
 
 // ---- mini player -------------------------------------------------------------------
+let bundleBarKey = "";
 function paintPlayer() {
+  // the chapter note's Listen bar follows play and pause (redrawn only when that changes)
+  const bk = `${noteOpen?.path || ""}|${now?.track.id || ""}|${!!now?.playing}`;
+  if (bk !== bundleBarKey && stack[stack.length - 1] === "note" && noteOpen) {
+    bundleBarKey = bk;
+    paintBundleBar(noteOpen.path);
+  }
   const bar = $("#study-player");
   if (!now) {
     bar.hidden = true;
@@ -3194,7 +3288,8 @@ function groupHtml(id: Group): string {
     <input type="range" min="256" max="16384" step="256" value="${cfg.capMB}" data-set="capMB" aria-label="Space for audio">
     <label class="st-label">Remove finished or untouched files after <b>${cfg.evictDays}</b> days</label>
     <input type="range" min="1" max="60" value="${cfg.evictDays}" data-set="evictDays" aria-label="Days before cleanup">
-    <div class="st-actions"><button class="open-btn ghost" data-section="listen" data-view="downloads">See files ${esc(hereName())}</button></div>`;
+    <h3 class="set-h">Audio ${esc(hereName())}</h3>
+    ${downloadsHtml()}`;
   if (id === "code")
     return `
     <h3 class="set-h">Time limit per run</h3>
@@ -3299,7 +3394,7 @@ async function onClick(e: MouseEvent) {
   if (onTestClick(e.target as HTMLElement)) return;
   if (onSkipClick(e.target as HTMLElement)) return;
   const el = (e.target as HTMLElement).closest<HTMLElement>(
-    "[data-group],[data-section],[data-view],[data-practice-folder],[data-act],[data-notefont],[data-codefont],[data-scheme],[data-notesize],[data-outline],[data-problem],[data-runlang],[data-runlimit],[data-tick],[data-plan-block],[data-area],[data-review],[data-grade],.mmd,[data-chapter],[data-note],[data-page],[data-folder],[data-play],[data-get],[data-rm],[data-seek],[data-sidnote],[data-pick],[data-upnext],[data-setvoice],a.wl",
+    "[data-group],[data-section],[data-view],[data-practice-folder],[data-act],[data-notefont],[data-codefont],[data-scheme],[data-notesize],[data-outline],[data-problem],[data-runlang],[data-runlimit],[data-tick],[data-plan-block],[data-area],[data-review],[data-grade],.mmd,[data-chapter],[data-bundle],[data-note],[data-page],[data-folder],[data-play],[data-get],[data-rm],[data-seek],[data-sidnote],[data-pick],[data-upnext],[data-setvoice],a.wl",
   );
   if (!el) return;
   const d = el.dataset;
@@ -3404,6 +3499,7 @@ async function onClick(e: MouseEvent) {
   if (d.act === "note-cards" && noteOpen) return startReview(cardsByNote.get(noteOpen.path) || [], noteOpen.title);
   if (d.act === "note-test" && noteOpen) return testNote(allQuestions().filter((q) => q.note === noteOpen!.path), noteOpen.title);
   if (d.act === "connect") return void connect();
+  if (d.act === "books") return openBooks();
   if (d.notefont) return setNoteLook({ font: d.notefont }), openSheet();
   if (d.codefont) return setNoteLook({ code: d.codefont }), openSheet();
   if (d.scheme) return setNoteLook({ scheme: d.scheme }), openSheet();
@@ -3507,6 +3603,7 @@ async function onClick(e: MouseEvent) {
     return renderHome();
   }
   if (d.chapter) return openChapter(d.chapter);
+  if (d.bundle) return openBundle(d.bundle);
   if (d.folder !== undefined && !d.note) {
     notesFolder = d.folder;
     return renderHome();
@@ -3605,12 +3702,12 @@ function onKey(e: KeyboardEvent) {
 }
 
 // ---- Keyboard shortcuts (the Mac; any keyboard): ⌘1–5 sections, ⌘, Settings, ⌘F search, Space play/pause --------
-const TAB_KEYS: Tab[] = ["today", "library", "notes", "listen", "review"];
+const TAB_KEYS: Tab[] = ["today", "library", "review"];
 const typing = (t: EventTarget | null) =>
   t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || (t instanceof HTMLElement && t.isContentEditable);
 function onShortcut(e: KeyboardEvent) {
   const mod = e.metaKey || e.ctrlKey;
-  if (mod && !e.shiftKey && !e.altKey && /^[1-5]$/.test(e.key)) {
+  if (mod && !e.shiftKey && !e.altKey && /^[1-3]$/.test(e.key)) {
     e.preventDefault();
     goTab(TAB_KEYS[+e.key - 1]);
   } else if (mod && e.key === ",") {
@@ -3620,7 +3717,7 @@ function onShortcut(e: KeyboardEvent) {
     e.preventDefault();
     if (isReading()) document.getElementById("btn-search")?.click();
     else {
-      if (document.body.dataset.tab === "library" || document.body.dataset.tab === "settings") goTab("today");
+      if (document.body.dataset.tab === "settings") goTab("today");
       const q = $<HTMLInputElement>("#study-q");
       q.focus();
       q.select();

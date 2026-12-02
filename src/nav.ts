@@ -1,5 +1,7 @@
 // ---------------------------------------------------------------------------
-// The app's sections (docs/EDD.md → Navigation): Today, Library, Notes, Listen, Review, and Settings.
+// The app's sections (docs/EDD.md → Navigation): Today, Library, Review, and Settings.
+// Library holds everything you study (DESIGN.md): the vault's folders (UPSC, FAANG …) with their chapter bundles
+// (note, audio, book pages, interactive pages, tests), and Books. Notes and Listen were folded into it (2 Dec 2026).
 //
 // One level of navigation, the same for every section: a tab bar at the bottom on phones, a sidebar on wide windows
 // (the Mac). Opening something inside a section (a chapter, a note, the full player) slides a detail screen in with
@@ -9,20 +11,22 @@
 // them through the hooks they register, so neither has to know about the other.
 // ---------------------------------------------------------------------------
 
-export type Tab = "today" | "library" | "notes" | "listen" | "review" | "settings";
-const TABS: Tab[] = ["today", "library", "notes", "listen", "review", "settings"];
+export type Tab = "today" | "library" | "review" | "settings";
+const TABS: Tab[] = ["today", "library", "review", "settings"];
+const OLD: Record<string, Tab> = { notes: "library", listen: "library" }; // tabs that were folded into Library
 const KEY = "nav:tab";
 
 interface Hooks {
-  showLibrary: () => void; // the book Library (main.ts)
+  showLibrary: () => void; // Books: the book library (main.ts), a screen inside Library
   hideLibrary: () => void;
-  openSection: (t: Exclude<Tab, "library">) => void | Promise<void>; // Today, Notes, Listen, Review, Settings (study.ts)
+  openSection: (t: Tab) => void | Promise<void>; // Today, Library, Review, Settings (study.ts)
   closeSections: () => void;
 }
 let hooks: Hooks | null = null;
 let cur: Tab = (() => {
-  const t = localStorage.getItem(KEY) as Tab | null;
-  return t && TABS.includes(t) ? t : "today";
+  const raw = localStorage.getItem(KEY) || "";
+  const t = (OLD[raw] || raw) as Tab;
+  return TABS.includes(t) ? t : "today";
 })();
 
 export const currentTab = () => cur;
@@ -38,8 +42,10 @@ function paint() {
 }
 
 /** Show a section. Reading mode ends (the book stays where it was). */
-export function goTab(t: Tab) {
+export function goTab(t: Tab | "notes" | "listen") {
+  t = OLD[t] || (t as Tab);
   cur = t;
+  delete document.body.dataset.books;
   try {
     localStorage.setItem(KEY, t);
   } catch {
@@ -48,13 +54,23 @@ export function goTab(t: Tab) {
   setReading(false);
   paint();
   if (!hooks) return;
-  if (t === "library") {
-    hooks.closeSections();
-    hooks.showLibrary();
-  } else {
-    hooks.hideLibrary();
-    void hooks.openSection(t);
-  }
+  hooks.hideLibrary();
+  void hooks.openSection(t);
+}
+
+/** Books, inside Library: the book library screen, with a back arrow to Library. */
+export function openBooks() {
+  cur = "library";
+  setReading(false);
+  paint();
+  if (!hooks) return;
+  document.body.dataset.books = "1";
+  hooks.closeSections();
+  hooks.showLibrary();
+}
+export const booksOpen = () => document.body.dataset.books === "1";
+export function closeBooks() {
+  goTab("library");
 }
 
 /** Reading a book: full screen, no tabs. */
@@ -68,6 +84,10 @@ export const isReading = () => document.body.classList.contains("reading");
 /** Hardware back at a section's top: go to Today first; from Today, let the app close. */
 export function navBack(): boolean {
   if (isReading()) return false;
+  if (booksOpen()) {
+    closeBooks();
+    return true;
+  }
   if (cur !== "today") {
     goTab("today");
     return true;
@@ -82,7 +102,7 @@ export function initNav(h: Hooks, startReading = false) {
     b.addEventListener("click", () => goTab(b.dataset.navtab as Tab));
     // the keyboard shortcut in the tooltip (study.ts → onShortcut)
     const i = TABS.indexOf(b.dataset.navtab as Tab);
-    const key = i < 5 ? String(i + 1) : ",";
+    const key = i < 3 ? String(i + 1) : ",";
     if (matchMedia("(hover: hover)").matches) b.title = `${b.textContent?.trim()} (${mac ? "⌘" : "Ctrl+"}${key})`;
   }
   paint();

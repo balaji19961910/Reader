@@ -2526,10 +2526,18 @@ span.sk-ans { display: inline; }
 .bk-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); flex-wrap: wrap; }
 .bk-tools { display: inline-flex; align-items: center; gap: var(--sp-2); text-transform: none; letter-spacing: 0; font-weight: var(--fw-regular); }
 .bk-view { display: inline-flex; }
-.bk-tools .chip { width: auto; min-height: var(--hit); padding: 0 var(--sp-3); border-radius: var(--r-md); font-size: var(--fs-md); }
+.bk-tools .chip, .st-mode .chip { width: auto; min-height: var(--hit); padding: 0 var(--sp-3); border-radius: var(--r-md); font-size: var(--fs-md); }
 .bk-view .chip:first-child { border-radius: var(--r-md) 0 0 var(--r-md); }
 .bk-view .chip:last-child { border-radius: 0 var(--r-md) var(--r-md) 0; margin-left: -1px; }
 .bk-view .chip.on { background: color-mix(in srgb, var(--accent) 12%, transparent); border-color: var(--accent); color: var(--accent-text); }
+/* Settings → Editing notes: "Notes open in  [Read|Edit]" rows */
+.st-mode { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); flex-wrap: wrap; margin: var(--sp-2) 0; }
+.st-mode-label { font-size: var(--fs-md); }
+/* "＋ New note" at the end of a Library folder, and its name form */
+#nn-slot { margin-top: var(--sp-3); }
+.nn-btn { min-height: var(--hit); }
+.nn-form { display: grid; gap: var(--sp-2); }
+.nn-label { font-weight: var(--fw-semibold, 600); }
 #books-slot #books-pane .book-grid { overflow: visible; }
 /* list view: one row per book, small cover on the left, actions on the right */
 .book-grid.list { display: flex; flex-direction: column; gap: 0; }

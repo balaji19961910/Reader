@@ -372,6 +372,29 @@ export async function putNoteFile(path: string, text: string, baseSha: string, m
   return { sha: j.content.sha, commit: j.commit?.sha || "" };
 }
 
+/** Whether Reader may create this path as a new note: a .md file outside hidden folders that is not in the vault yet. */
+export function newNotePath(path: string, files: Record<string, unknown>): boolean {
+  return path.endsWith(".md") && path.length > 3 && !path.includes("..") && !path.split("/").some((d) => !d.trim() || d.startsWith(".")) && !(path in files);
+}
+
+/** Create a new note as one commit. Fails when the path is taken (in this copy or in git), so nothing is overwritten. */
+export async function createNoteFile(path: string, text: string, message: string): Promise<{ sha: string; commit: string }> {
+  const c = vaultConf();
+  if (!c) throw new Error("Vault not set up (⚙).");
+  const data = await get<VaultData>(DATA_KEY);
+  if (!data || !newNotePath(path, data.files)) throw new Error(`Cannot create ${path}: a note of that name is already there, or the name is not allowed.`);
+  const url = `/contents/${encPath(path)}`;
+  const cur = await gh(c, `${url}?ref=${encodeURIComponent(c.branch)}`, false, { allow404: true });
+  if (cur.status !== 404) throw new Error(`${path} is already in git (made on another device). Sync, then open it.`);
+  const r = await gh(c, url, false, { method: "PUT", write: true, body: { message, content: b64(text), branch: c.branch } });
+  if (r.status === 409 || r.status === 422) throw new Error(`${path} was made on another device just now. Sync, then open it.`);
+  if (r.status === 403 || r.status === 401) throw new Error("The GitHub token cannot write. Give it Contents: read and write (Settings → Sync).");
+  const j = await r.json();
+  data.files[path] = { sha: j.content.sha, text };
+  await set(DATA_KEY, data);
+  return { sha: j.content.sha, commit: j.commit?.sha || "" };
+}
+
 /** The git blob a note was synced at (the base of an edit) and its text. */
 export async function noteSource(path: string): Promise<{ sha: string; text: string } | null> {
   const f = (await get<VaultData>(DATA_KEY))?.files[path];

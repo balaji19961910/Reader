@@ -51,7 +51,7 @@ import { deviceKind } from "./devices";
 import { forget as lanForget, getBook as lanGetBook, importReceived, lanAvailable, openPairing, pair as lanPair, pairedDevices, peerAudioSize, getAudio as lanGetAudio, peerGit, peerProgress, peerVaultFile, peerVaultIndex, peers as lanPeers, startLan } from "./lan";
 import { adoptVaultFrom } from "./vault";
 import { isCloudSynced } from "./cloud";
-import { bigText, configPathIn, forgetVault, loadVault, NoteConflict, noteSource, putNoteFile, putProgressFile, setVaultConf, syncVault, vaultConf, type VaultConfig, type VaultData } from "./vault";
+import { bigText, configPathIn, createNoteFile, forgetVault, loadVault, newNotePath, NoteConflict, noteSource, putNoteFile, putProgressFile, setVaultConf, syncVault, vaultConf, type VaultConfig, type VaultData } from "./vault";
 import { counts as planCounts, dayStart, parseHolidays, parsePlan, today as planToday, type Holiday, type Plan as StudyPlan, type PlanItem } from "./plan";
 import { LOCAL_LANGS, remoteInfo, runLocal, runRemote, warmPython, type Drivers, type Remote, type RunResult } from "./runner";
 import { destroyEditor, editorCode, hasEditor, mountEditor, setEditorCode } from "./practiceEditor";
@@ -892,7 +892,15 @@ const SECTIONS: Record<string, { get: () => unknown; set: (d: any) => void }> = 
   picks: { get: () => (Object.keys(chosen).length ? chosen : null), set: (d) => d && typeof d === "object" && ((chosen = { ...d }), saveChosen()) },
   shelves: { get: () => (userShelves().length ? userShelves() : null), set: (d) => Array.isArray(d) && setUserShelves(d) },
   bundles: { get: () => (userBundles().length ? userBundles() : null), set: (d) => Array.isArray(d) && setUserBundles(d) },
-  edit: { get: () => ({ on: editOn() }), set: (d) => typeof d?.on === "boolean" && (localStorage.setItem(EDIT_KEY, d.on ? "1" : "0"), paintEditChip()) },
+  edit: {
+    get: () => ({ on: editOn(), open: openMode(), fresh: newMode() }),
+    set: (d) => {
+      if (typeof d?.on === "boolean") localStorage.setItem(EDIT_KEY, d.on ? "1" : "0");
+      if (d?.open === "read" || d?.open === "edit") localStorage.setItem(OPEN_KEY, d.open);
+      if (d?.fresh === "read" || d?.fresh === "edit") localStorage.setItem(NEW_KEY, d.fresh);
+      paintEditChip();
+    },
+  },
   look: {
     get: () => {
       const l = noteLook();
@@ -1715,8 +1723,9 @@ function closeStudy() {
 // Hardware back / Esc. Returns true when Study handled it.
 export function studyBack(): boolean {
   if (editing && stack[stack.length - 1] === "note") {
-    endEdit(); // the text stays as a draft when it changed
-    return true;
+    // Back leaves the note (the text stays as a draft when it changed); the note opens in Edit again next time
+    endEdit(false, false);
+    return studyBack();
   }
   const viewer = document.querySelector(".mmd-viewer");
   if (viewer) {
@@ -2130,6 +2139,8 @@ function renderNotesTree(body: HTMLElement) {
   for (const p of pages.sort((a, b) => a.path.localeCompare(b.path)))
     html += `<button class="st-row" data-page="${esc(p.path)}"><span class="st-row-main"><span class="st-row-title">${icon("page")} ${esc(p.title)}</span><span class="st-row-sub">interactive page</span></span></button>`;
   if (!html) html = `<p class="st-note">This folder is empty.</p>`;
+  if (notesFolder && notesFolder !== audioArea() && canEdit())
+    html += `<div id="nn-slot"><button class="open-btn ghost nn-btn" data-act="new-note">＋ New note</button></div>`;
   body.innerHTML = html;
   placeBooks();
 }
@@ -2799,6 +2810,25 @@ const DRAFT = "note:draft:";
 const editOn = () => localStorage.getItem(EDIT_KEY) === "1";
 const pullOnly = () => localStorage.getItem(PULL_KEY) === "1";
 const canEdit = () => editOn() && !pullOnly() && !!vaultConf();
+// Which mode a note opens in: the mode last used for that note on this device ("note:mode:<path>"), else the default
+// for notes (Read) or, for a note just made in Reader, the default for new notes (Edit). Both defaults are shared.
+const OPEN_KEY = "notes:openMode";
+const NEW_KEY = "notes:newMode";
+const MODE = "note:mode:";
+type NoteMode = "read" | "edit";
+const openMode = (): NoteMode => (localStorage.getItem(OPEN_KEY) === "edit" ? "edit" : "read");
+const newMode = (): NoteMode => (localStorage.getItem(NEW_KEY) === "read" ? "read" : "edit");
+function lastMode(path: string): NoteMode | null {
+  const m = localStorage.getItem(MODE + path);
+  return m === "edit" || m === "read" ? m : null;
+}
+function rememberMode(path: string, m: NoteMode) {
+  try {
+    localStorage.setItem(MODE + path, m);
+  } catch {
+    /* private mode */
+  }
+}
 let editing: { path: string; sha: string; orig: string; theirs?: { sha: string; text: string } } | null = null;
 let draftTimer = 0;
 function readDraft(path: string): { sha: string; text: string } | null {
@@ -2846,7 +2876,9 @@ async function startEdit() {
   if (!src) return toast("This note is not in this device's git copy yet. Sync first (Settings → Sync).");
   const draft = readDraft(n.path);
   const useDraft = !!draft && draft.text !== src.text;
+  if (noteOpen !== n) return; // another note was opened while the text loaded
   editing = { path: n.path, sha: useDraft ? draft!.sha : src.sha, orig: src.text };
+  rememberMode(n.path, "edit");
   const body = $("#study-note-body");
   body.innerHTML = `<div class="ne-wrap">
     <p id="ne-state" class="ne-state" role="status">${useDraft ? "Your unsaved changes from before are back." : ""}</p>
@@ -2863,9 +2895,11 @@ async function startEdit() {
   paintEditChip();
   ta.focus({ preventScroll: true });
 }
-/** Leave edit mode. The text stays as a draft when it differs from git, unless `discard`. */
-function endEdit(discard = false) {
+/** Leave edit mode. The text stays as a draft when it differs from git, unless `discard`. `remember` = the user chose
+ * Read for this note (false when Reader leaves edit mode only because another screen opens). */
+function endEdit(discard = false, remember = true) {
   if (!editing) return;
+  if (remember) rememberMode(editing.path, "read");
   clearTimeout(draftTimer);
   const ta = editorBox();
   if (discard || !ta || ta.value === editing.orig) dropDraft(editing.path);
@@ -2891,6 +2925,7 @@ async function saveEdit(force = false) {
     const base = force && e.theirs ? e.theirs.sha : e.sha;
     await putNoteFile(e.path, text, base, `Edit: ${file} (${cleanDevice(deviceName())})`, force);
     dropDraft(e.path);
+    rememberMode(e.path, "read");
     const n = noteOpen;
     renderedNotes.delete(e.path);
     if (n && n.path === e.path) {
@@ -2923,7 +2958,48 @@ function takeTheirs() {
   editState("This is the newer copy from git. Edit it, or Cancel.");
 }
 
-function openNote(ref: string, opts: { heading?: string; sid?: string; find?: string } = {}) {
+/** "＋ New note" in a Library folder: ask for a name, make the file in git, open it (in Edit by default). */
+function newNoteForm() {
+  const slot = document.getElementById("nn-slot");
+  if (!slot || !canEdit()) return;
+  slot.innerHTML = `<form class="nn-form" id="nn-form">
+    <label class="nn-label" for="nn-name">New note in ${esc(folderLabel(notesFolder.split("/").pop() || notesFolder))}</label>
+    <input class="st-input" id="nn-name" placeholder="Note name" autocomplete="off" required maxlength="120">
+    <p class="st-note" id="nn-state" role="status"></p>
+    <div class="st-actions"><button class="open-btn" type="submit">Create</button><button class="open-btn ghost" type="button" data-act="new-note-cancel">Cancel</button></div>
+  </form>`;
+  const form = document.getElementById("nn-form") as HTMLFormElement;
+  const inp = document.getElementById("nn-name") as HTMLInputElement;
+  inp.focus();
+  form.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    void createNote(inp.value);
+  });
+}
+async function createNote(raw: string) {
+  const state = document.getElementById("nn-state");
+  const say = (t: string) => state && (state.textContent = t);
+  const name = raw.replace(/\.md$/i, "").replace(/[\\/:*?"<>|#^\[\]]+/g, " ").replace(/\s+/g, " ").trim();
+  if (!name) return say("Give the note a name (no / \\ : * ? \" < > | # ^ [ ]).");
+  const path = `${notesFolder}/${name}.md`;
+  const v = await loadVault();
+  if (!v || !newNotePath(path, v.files)) return say(`There is already a note called “${name}” here. Pick another name.`);
+  const btns = [...document.querySelectorAll<HTMLButtonElement>("#nn-form button")];
+  btns.forEach((b) => (b.disabled = true));
+  say("Making the note in git…");
+  try {
+    await createNoteFile(path, `# ${name}\n\n`, `New note: ${name} (${cleanDevice(deviceName())})`);
+    const fresh = await loadVault();
+    if (fresh) indexLibrary(libraryFromVault(fresh)); // the note is in the library at once; the next sync confirms it
+    openNote(path, { fresh: true });
+    void refreshLibrary().catch(() => {});
+  } catch (err: any) {
+    btns.forEach((b) => (b.disabled = false));
+    say(err?.message || String(err));
+  }
+}
+
+function openNote(ref: string, opts: { heading?: string; sid?: string; find?: string; fresh?: boolean } = {}) {
   const n = resolveNote(ref);
   if (!n) {
     const p = pageByStem.get(ref.split("/").pop()!.toLowerCase());
@@ -2933,7 +3009,7 @@ function openNote(ref: string, opts: { heading?: string; sid?: string; find?: st
   }
   pushRecent(n.path);
   const body = $("#study-note-body");
-  if (editing) endEdit();
+  if (editing) endEdit(false, false);
   if (noteOpen !== n) {
     noteOpen = n;
     body.innerHTML = renderNote(n);
@@ -2958,6 +3034,9 @@ function openNote(ref: string, opts: { heading?: string; sid?: string; find?: st
   paintFollow();
   paintBundleBar(n.path);
   paintEditChip();
+  // a jump to a place in the note (a heading, a subtopic, a search hit) always shows it in Read
+  const mode = lastMode(n.path) || (opts.fresh ? newMode() : openMode());
+  if (mode === "edit" && canEdit() && n.path.endsWith(".md") && !opts.heading && !opts.sid && !opts.find) return void startEdit();
   requestAnimationFrame(() => {
     let target: HTMLElement | null = null;
     if (opts.sid) target = findSubtopic(body, opts.sid);
@@ -3454,6 +3533,9 @@ function groupHtml(id: Group): string {
     <h3 class="set-h">Editing notes</h3>
     <label class="st-check"><input type="checkbox" data-act="edit-toggle" ${editOn() ? "checked" : ""} ${vaultConf() ? "" : "disabled"}> Edit notes in Reader, on all your devices</label>
     <label class="st-check"><input type="checkbox" data-act="pull-toggle" ${pullOnly() ? "checked" : ""}> This device only pulls: it never sends note changes</label>
+    ${editOn() ? `<div class="st-mode"><span class="st-mode-label" id="mode-open-l">Notes open in</span><span class="bk-view" role="group" aria-labelledby="mode-open-l">${(["read", "edit"] as const).map((m) => `<button class="chip ${openMode() === m ? "on" : ""}" data-act="mode-open" data-mode="${m}" aria-pressed="${openMode() === m}">${m === "read" ? "Read" : "Edit"}</button>`).join("")}</span></div>
+    <div class="st-mode"><span class="st-mode-label" id="mode-new-l">New notes open in</span><span class="bk-view" role="group" aria-labelledby="mode-new-l">${(["edit", "read"] as const).map((m) => `<button class="chip ${newMode() === m ? "on" : ""}" data-act="mode-new" data-mode="${m}" aria-pressed="${newMode() === m}">${m === "read" ? "Read" : "Edit"}</button>`).join("")}</span></div>
+    <p class="st-note">Each device remembers the mode you last used for a note and opens it that way again.</p>` : ""}
     <p class="st-note">${!vaultConf() ? "Needs the notes from git (above)." : !editOn() ? "Notes are read-only. Turn editing on to get an Edit button on every note." : pullOnly() ? "This device reads notes and never changes them; the other devices can still edit." : "Each save is one commit to git. If the note changed on another device first, Reader asks which copy to keep."}</p>
     <h3 class="set-h">Progress</h3>
     <input class="st-input" id="progress-device" placeholder="device name" value="${esc(cleanDevice(deviceName()))}" autocomplete="off" spellcheck="false" aria-label="Device name">
@@ -3710,6 +3792,13 @@ async function onClick(e: MouseEvent) {
   if (d.notesize) return setNoteLook({ size: Math.max(13, Math.min(24, noteLook().size + Number(d.notesize))) }), openSheet();
   if (d.act === "note-skip") return toggleSkipPanel();
   if (d.act === "note-edit") return void (editing ? endEdit() : startEdit());
+  if (d.act === "mode-open" || d.act === "mode-new") {
+    localStorage.setItem(d.act === "mode-open" ? OPEN_KEY : NEW_KEY, d.mode === "edit" ? "edit" : "read");
+    void syncShared(); // the defaults are the same on all your devices
+    return openSheet();
+  }
+  if (d.act === "new-note") return newNoteForm();
+  if (d.act === "new-note-cancel") return renderHome();
   if (d.act === "edit-cancel") return endEdit(true);
   if (d.act === "edit-save") return void saveEdit();
   if (d.act === "edit-mine") return void saveEdit(true);

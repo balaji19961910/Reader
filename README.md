@@ -42,7 +42,7 @@ Open **Settings → Sync**:
    Make the token at GitHub → Settings → Developer settings → **Fine-grained tokens**:
    - **Repository access:** only the vault repository.
    - **Permissions:** Contents → **Read-only** to read notes. Choose **Read and write** if this device should
-     save its progress to git (step 4) or edit notes. Reader writes `Progress/<device>.md`, and the notes you edit.
+     save its progress to git (step 4) or edit notes. Reader writes `Progress/<device>.md`, the notes you edit, and the new notes you make.
 2. **Save and sync.** The first sync downloads about 300 files. After that, a sync downloads only changed files.
 3. **Connect Google Drive** (for audio and PDFs). The app asks for read access to your Drive files, because the
    audio is uploaded by Drive for desktop, not by Reader.

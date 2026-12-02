@@ -31,6 +31,7 @@ import { mergeTests, type TestsFile } from "./testSync";
 import { APP_VERSION } from "./version";
 import { BUILD_ID, isWebApp } from "./webApp";
 import { setShelfFolders, setUserShelves, userShelves } from "./driveShelf";
+import { setUserBundles, setVaultBundles, userBundles } from "./bundles";
 import { linkTarget, preparePage, type PageAssets, type PageMsg } from "./pageView";
 import { buildIdIndex, findIds, parseIdQuery, type IdEntry, type IdIndex } from "./idIndex";
 import { buildInventory, inventoryFingerprint, parseInventory, renderInventory, setInventories, type Inventory } from "./devices";
@@ -126,6 +127,8 @@ export interface Library {
   notes: Note[];
   pages: Page[];
   vault?: { repo?: string; branch?: string }; // Drive library: the vault's repository, so a device can offer it
+  config?: VaultConfig; // Drive library: .reader/config.json, for a device without git (Drive book folders …)
+  bundles?: unknown; // Drive library: .reader/bundles.json
 }
 
 // ---- persisted state ------------------------------------------------------
@@ -582,6 +585,12 @@ export async function runRules(manualRun = false): Promise<string> {
 
 function indexLibrary(l: Library) {
   lib = l;
+  // a device without git takes the vault's settings and book bundles from the Drive library
+  if (l.config && !vaultConf()) {
+    vaultCfg = l.config;
+    setShelfFolders((l.config.sources?.drive || []).filter((s) => s.library).map((s) => ({ id: s.id, folder: s.folder, types: s.types })));
+  }
+  if (l.bundles) setVaultBundles(JSON.stringify(l.bundles));
   trackIndex.clear();
   for (const c of l.chapters) for (const t of c.tracks) trackIndex.set(t.id, { track: t, chapter: c });
   noteByStem.clear();
@@ -882,6 +891,7 @@ const SECTIONS: Record<string, { get: () => unknown; set: (d: any) => void }> = 
   },
   picks: { get: () => (Object.keys(chosen).length ? chosen : null), set: (d) => d && typeof d === "object" && ((chosen = { ...d }), saveChosen()) },
   shelves: { get: () => (userShelves().length ? userShelves() : null), set: (d) => Array.isArray(d) && setUserShelves(d) },
+  bundles: { get: () => (userBundles().length ? userBundles() : null), set: (d) => Array.isArray(d) && setUserBundles(d) },
   look: {
     get: () => {
       const l = noteLook();
@@ -920,7 +930,7 @@ async function syncShared(): Promise<string | null> {
     localStorage.setItem("shared:at", JSON.stringify(r.at));
     if (r.push) await appDataWrite(SHARED_FILE, JSON.stringify(r.file));
     if (!applied.length) return null;
-    const names: Record<string, string> = { git: "git", runner: "Mac runner", listen: "voice and speed", picks: "chapter voices", look: "note look", skips: "skipped parts", shelves: "Drive libraries" };
+    const names: Record<string, string> = { git: "git", runner: "Mac runner", listen: "voice and speed", picks: "chapter voices", look: "note look", skips: "skipped parts", shelves: "Drive libraries", bundles: "book bundles" };
     const msg = `From your other devices: ${applied.map((a) => names[a] || a).join(", ")}.`;
     if (applied.includes("git")) void refreshLibrary(true).then((m) => (statusLine = `${msg} ${m}`)).catch(() => {}).finally(rerender);
     if (applied.includes("look")) applyNoteLook();
@@ -1027,6 +1037,7 @@ function libraryFromVault(v: VaultData): Library {
   const cfgText = v.files[configPathIn(v.files)]?.text;
   const vc = JSON.parse(cfgText || "{}") as VaultConfig;
   vaultCfg = vc;
+  setVaultBundles(v.files[".reader/bundles.json"]?.text);
   // Drive folders of books you add yourself ("library": true): listed in the Library, downloaded when opened
   setShelfFolders((vc?.sources?.drive || []).filter((s) => s.library).map((s) => ({ id: s.id, folder: s.folder, types: s.types })));
   mergeProgressFiles(v, vc);
@@ -3809,6 +3820,7 @@ export function initStudy() {
   });
   window.addEventListener("message", onPageMessage);
   window.addEventListener("reader-shelves-changed", () => void syncShared()); // a Drive library added or removed
+  window.addEventListener("reader-bundles-changed", () => void syncShared()); // a book bundle changed in the app
   $("#study-q").addEventListener("keydown", (e) => {
     if ((e as KeyboardEvent).key === "Enter" && lib && openExactId($<HTMLInputElement>("#study-q").value)) e.preventDefault();
   });

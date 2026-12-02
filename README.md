@@ -29,10 +29,10 @@ npm install
 npm run dev            # web build at http://localhost:1420
 ```
 
-The app has five sections of equal weight — **Today**, **Library**, **Notes**, **Listen**, **Review** — as a tab bar on
+The app has three sections — **Today**, **Library**, **Review** — as a tab bar on
 phones and a sidebar on the Mac, plus **Settings** (the ⚙ in each header, or the sidebar). Today shows what to do next:
-continue reading, continue listening, today's plan and cards due. Library holds books and PDFs only. Notes is the vault
-like Obsidian shows it. Listen has the chapter audio (and what is on this device). Review has cards, practice problems
+continue reading, continue listening, today's plan and cards due. Library holds everything: the vault's folders (UPSC, FAANG …) with chapter bundles (note, audio, book pages,
+interactive pages, tests), and Books (with book bundles: copies, versions, volumes and their audio). Review has cards, practice problems
 and the full plan. Reading a book is full screen; the tabs come back when you close it.
 
 Open **Settings → Sync**:

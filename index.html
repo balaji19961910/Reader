@@ -100,7 +100,10 @@
     <div id="book-ctx" class="ctx-menu" hidden>
       <button data-act="cut">✂ Move to a folder…</button>
       <button data-act="copy">⧉ Copy to a folder…</button>
+      <button data-act="bundle">Bundle with…</button>
     </div>
+    <!-- a book bundle: its copies, versions and volumes, and its audio (src/bundles.ts, main.ts → openBundleSheet) -->
+    <dialog id="bundle-sheet" class="bs-sheet" aria-labelledby="bs-title"></dialog>
 
     <!-- Help & user guide -->
     <section id="help" class="overlay">

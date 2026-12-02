@@ -3,6 +3,8 @@ import { icon } from "./icons";
 import { KIND_ICON, devicesWith, elsewhere, onInventories } from "./devices";
 import { setBookImporter } from "./lan";
 import { undoable } from "./undo";
+import { bundleById, bundleOfFile, bundles, bundleWith, memberLabel, onBundlesChange, removeFromBundle, type Bundle } from "./bundles";
+import { driveDownload, driveListTree } from "./gdrive";
 import { addShelf, downloadShelfItem, isConfigShelf, onShelfChange, removeShelf, rescanShelf, shelfFolders, shelfItems, shelfState } from "./driveShelf";
 import { driveConnected as shelfDriveOn } from "./gdrive";
 import { addFolder, foldersAvailable, labelOf, localItems, localSources, onLocalChange, readAll, removeFolder, rescan } from "./localSources";
@@ -2905,7 +2907,7 @@ function renderFolders(localIds: Set<string>) {
     }
   });
   bookGrid.prepend(bar);
-  const extra = localItems().filter((i) => !localIds.has(i.id));
+  const extra = localItems().filter((i) => !localIds.has(i.id) && !bundleOfFile(i.fileName));
   for (const it of extra) {
     const card = document.createElement("div");
     card.className = "book-card local";
@@ -2930,6 +2932,167 @@ function renderFolders(localIds: Set<string>) {
     firstRemote ? bookGrid.insertBefore(card, firstRemote) : bookGrid.appendChild(card);
   }
 }
+// ---- book bundles (src/bundles.ts): one card for a book's copies, versions and volumes, with its audio ----------
+type Member = { file: string; own?: BookRecord; shelf?: ReturnType<typeof shelfItems>[number]; local?: ReturnType<typeof localItems>[number] };
+function membersOf(b: Bundle, books: BookRecord[]): Member[] {
+  const same = (a: string, c: string) => a.toLowerCase() === c.toLowerCase();
+  return b.files.map((file) => ({
+    file,
+    own: books.find((x) => same(x.fileName, file)),
+    shelf: shelfItems().find((x) => same(x.fileName, file)),
+    local: localItems().find((x) => same(x.fileName, file)),
+  }));
+}
+const whereOf = (m: Member) => (m.own && !m.own.evicted ? "Here" : m.local ? `Folder ${labelOf(m.local.source)}` : m.shelf ? `Google Drive · ${Math.max(1, Math.round(m.shelf.size / 1e6))} MB` : m.own ? "In the cloud library" : "Not found");
+
+function bundleCard(b: Bundle, books: BookRecord[]): HTMLElement {
+  const ms = membersOf(b, books);
+  const cover = ms.find((m) => m.own?.cover)?.own?.cover;
+  const kinds = [...new Set(ms.map((m) => memberLabel(b, m.file)))];
+  const card = document.createElement("div");
+  card.className = "book-card bundle";
+  card.innerHTML = `
+    <div class="cover" ${coverStyle(b.title)}>${cover ? `<img src="${cover}" alt="" width="200" height="300" />` : `<span>${escapeHtml(b.title)}</span>`}<span class="bs-count">${ms.length}</span></div>
+    <div class="meta">
+      <div class="t">${escapeHtml(b.title)}</div>
+      <div class="a">${escapeHtml(b.author || "")}</div>
+      <div class="loc">${escapeHtml([kinds.join(" · "), b.audio ? "Audio" : ""].filter(Boolean).join(" · "))}</div>
+    </div>`;
+  const open = () => void openBundleSheet(b.id);
+  card.addEventListener("click", open);
+  makeOpenable(card, `Open the bundle ${b.title}: ${ms.length} copies${b.audio ? " and audio" : ""}`, open);
+  return card;
+}
+
+/** The record of a member, imported into the Library first when it is only in Drive or a folder (not opened). */
+async function memberRecord(m: Member): Promise<BookRecord | null> {
+  if (m.own && !m.own.evicted) return m.own;
+  let bytes: ArrayBuffer | null = null;
+  if (m.local) bytes = await readAll(m.local);
+  else if (m.shelf) bytes = await downloadShelfItem(m.shelf, (d, t) => showToast(`Downloading ${m.file} · ${t ? Math.round((100 * d) / t) : 0}%`));
+  if (!bytes) return m.own || null;
+  await importBytes(m.file, bytes, false);
+  return (await getBook(`${m.file}-${bytes.byteLength}`)) || null;
+}
+async function openMember(m: Member) {
+  showToast(`Opening ${m.file}…`);
+  const rec = await memberRecord(m);
+  if (!rec) return showToast(`${m.file} is not on this device or in Drive.`);
+  ($("#bundle-sheet") as HTMLDialogElement).close();
+  await openBook(rec);
+}
+
+const AUDIO_EXTS = ["m4b", "mp3", "m4a", "aac", "ogg", "opus", "flac", "wav"];
+/** Bring the bundle's Drive audio into its first copy and open it there (the book player plays it). */
+async function listenToBundle(b: Bundle, books: BookRecord[]) {
+  const ms = membersOf(b, books);
+  const home = ms.find((m) => m.own) || ms[0];
+  if (!home) return;
+  const rec = await memberRecord(home);
+  if (!rec) return showToast(`${home.file} is not on this device or in Drive.`);
+  if (!(await getAudioTracks(rec.id)).length && b.audio?.folder) {
+    const list = (await driveListTree(b.audio.folder, AUDIO_EXTS)) || [];
+    if (!list.length) return showToast(`No audio in Drive → ${b.audio.folder}.`);
+    list.sort((x, y) => x.rel.localeCompare(y.rel, undefined, { numeric: true }));
+    const files: File[] = [];
+    for (let i = 0; i < list.length; i++) {
+      const t = list[i];
+      const blob = await driveDownload(t.id, (d, n) => showToast(`Downloading audio ${i + 1} of ${list.length} · ${n ? Math.round((100 * d) / n) : 0}%`));
+      files.push(new File([blob], t.name, { type: blob.type || "audio/mp4" }));
+    }
+    await storeAudio(rec.id, files);
+  }
+  ($("#bundle-sheet") as HTMLDialogElement).close();
+  await openBook(rec);
+}
+
+async function openBundleSheet(id: string) {
+  const b = bundleById(id);
+  const dlg = $("#bundle-sheet") as HTMLDialogElement;
+  if (!b) return dlg.open && dlg.close();
+  const books = await listBooks();
+  const ms = membersOf(b, books);
+  const withAudio: string[] = [];
+  for (const m of ms) if (m.own && (await getAudioTracks(m.own.id)).length) withAudio.push(m.file);
+  dlg.innerHTML = `
+    <div class="bs-head"><div><h2 id="bs-title">${escapeHtml(b.title)}</h2><div class="bs-sub">${escapeHtml(b.author || "")}</div></div>
+      <button class="icon-btn" data-bs="close" aria-label="Close" title="Close"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg></button></div>
+    ${b.audio || withAudio.length ? `<div class="bs-listen"><button class="open-btn" data-bs="listen">${icon("headphones")} Listen</button><span class="bs-sub">${withAudio.length ? "Audio on this device" : `Audio in Google Drive → ${escapeHtml(b.audio!.label || b.audio!.folder.split("/").pop()!)}; downloaded the first time`}</span></div>` : ""}
+    <h3 class="bs-h">Copies</h3>
+    ${ms.map((m, i) => `<div class="bs-row"><button class="bs-open" data-bs="open" data-i="${i}"><b>${escapeHtml(memberLabel(b, m.file))}</b><span>${escapeHtml(m.file.replace(/\.[^.]+$/, ""))}</span><small>${escapeHtml(whereOf(m))}</small></button>
+      <button class="chip" data-bs="remove" data-i="${i}" aria-label="Remove ${escapeHtml(m.file)} from the bundle">Remove</button></div>`).join("")}
+    <div class="bs-actions"><button class="open-btn ghost" data-bs="add">Add a book to this bundle…</button><button class="open-btn ghost" data-bs="audio">${icon("headphones")} Add audio…</button></div>`;
+  dlg.onclick = async (e) => {
+    if (e.target === dlg) return dlg.close(); // a tap outside the sheet
+    const t = (e.target as HTMLElement).closest<HTMLElement>("[data-bs]");
+    if (!t) return;
+    const m = t.dataset.i !== undefined ? ms[+t.dataset.i] : undefined;
+    try {
+      if (t.dataset.bs === "close") dlg.close();
+      else if (t.dataset.bs === "open" && m) await openMember(m);
+      else if (t.dataset.bs === "remove" && m) {
+        removeFromBundle(m.file);
+        showToast(`${m.file} is a separate book again.`);
+        void openBundleSheet(b.id);
+      } else if (t.dataset.bs === "listen") await listenToBundle(b, books);
+      else if (t.dataset.bs === "add") pickBundleMate({ fileName: b.files[0], title: b.title, author: b.author });
+      else if (t.dataset.bs === "audio") {
+        const home = ms.find((x) => x.own) || ms[0];
+        const rec = home ? await memberRecord(home) : null;
+        if (!rec) return showToast("Open one copy of this book first.");
+        detailsId = rec.id;
+        audioImportTarget = "details";
+        dlg.close();
+        pickAudioFiles();
+      }
+    } catch (err: any) {
+      showToast(err?.message || String(err));
+    }
+  };
+  if (!dlg.open) dlg.showModal();
+}
+
+/** Pick another book to bundle with `target`: every book, folder book and Drive book not already in its bundle. */
+async function pickBundleMate(target: { fileName: string; title: string; author?: string }) {
+  const books = await listBooks();
+  const mine = bundleOfFile(target.fileName);
+  const seen = new Set<string>();
+  const items: { file: string; title: string; where: string }[] = [];
+  const add = (file: string, title: string, where: string) => {
+    const k = file.toLowerCase();
+    if (seen.has(k) || k === target.fileName.toLowerCase() || mine?.files.some((f) => f.toLowerCase() === k)) return;
+    seen.add(k);
+    items.push({ file, title, where });
+  };
+  for (const b of books) add(b.fileName, b.title, "Here");
+  for (const i of localItems()) add(i.fileName, i.title, `Folder ${labelOf(i.source)}`);
+  for (const i of shelfItems()) add(i.fileName, i.title, `Google Drive → ${i.folder}`);
+  items.sort((a, b) => a.title.localeCompare(b.title));
+  const dlg = $("#bundle-sheet") as HTMLDialogElement;
+  dlg.innerHTML = `<div class="bs-head"><div><h2 id="bs-title">Bundle with ${escapeHtml(target.title)}</h2><div class="bs-sub">Pick the other copy, version or volume.</div></div>
+    <button class="icon-btn" data-bs="close" aria-label="Close" title="Close"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg></button></div>
+    <input class="ds-input bs-filter" placeholder="Filter by title" aria-label="Filter by title" autocomplete="off">
+    <div class="bs-list">${items.map((it, i) => `<button class="bs-open" data-pick="${i}"><b>${escapeHtml(it.title)}</b><span>${escapeHtml(it.file)}</span><small>${escapeHtml(it.where)}</small></button>`).join("") || `<p class="bs-sub">No other books yet.</p>`}</div>`;
+  dlg.querySelector<HTMLInputElement>(".bs-filter")!.addEventListener("input", (e) => {
+    const q = (e.target as HTMLInputElement).value.toLowerCase();
+    dlg.querySelectorAll<HTMLElement>("[data-pick]").forEach((el) => (el.hidden = !!q && !el.textContent!.toLowerCase().includes(q)));
+  });
+  dlg.onclick = (e) => {
+    if (e.target === dlg) return dlg.close();
+    const t = (e.target as HTMLElement).closest<HTMLElement>("[data-pick],[data-bs]");
+    if (!t) return;
+    if (t.dataset.bs === "close") return dlg.close();
+    const it = items[+t.dataset.pick!];
+    if (!it) return;
+    const b = bundleWith(target, it.file);
+    showToast(`Bundled: ${b.title}.`);
+    void openBundleSheet(b.id);
+  };
+  if (!dlg.open) dlg.showModal();
+}
+onBundlesChange(() => {
+  if (document.querySelector("#library")?.classList.contains("open")) void refreshLibrary();
+});
 /** Drive libraries (driveShelf.ts): a bar with each Drive folder, and a card for every book there not yet opened. */
 let shelfOpening = "";
 function renderShelf(localIds: Set<string>) {
@@ -2977,7 +3140,7 @@ function renderShelf(localIds: Set<string>) {
   const lfBar = bookGrid.querySelector(".lf-bar:not(.ds-bar)");
   lfBar ? lfBar.after(bar) : bookGrid.prepend(bar);
   void rescanShelf().catch(() => {}); // at most every 10 minutes
-  const extra = shelfItems().filter((i) => !localIds.has(i.id) && !localItems().some((l) => l.id === i.id));
+  const extra = shelfItems().filter((i) => !localIds.has(i.id) && !localItems().some((l) => l.id === i.id) && !bundleOfFile(i.fileName));
   const st = shelfState();
   const firstRemote = bookGrid.querySelector(".elsewhere-head:not(.ds-head)");
   const place = (n: Element) => (firstRemote ? bookGrid.insertBefore(n, firstRemote) : bookGrid.appendChild(n));
@@ -3046,7 +3209,7 @@ async function refreshLibrary() {
   renderCrumbs();
   updatePasteBtn();
   const subfolders = childFolders(currentFolder, folders, books);
-  const here = books.filter((b) => (b.folder || "") === currentFolder);
+  const here = books.filter((b) => (b.folder || "") === currentFolder && !bundleOfFile(b.fileName)); // bundled books show as their bundle
   emptyHint.style.display = subfolders.length || here.length ? "none" : "block";
 
   // folder cards first
@@ -3089,6 +3252,9 @@ async function refreshLibrary() {
     bookGrid.appendChild(card);
   }
 
+  // bundles (at the top of Books): one card for a book's copies, versions and volumes
+  if (!currentFolder) for (const bu of bundles()) bookGrid.appendChild(bundleCard(bu, books));
+  if (!currentFolder && bundles().length) emptyHint.style.display = "none";
   // then books in this folder
   for (const b of here) {
     const card = document.createElement("div");
@@ -3261,7 +3427,9 @@ function wireLibraryClipboard() {
     const b = (e.target as HTMLElement).closest("button") as HTMLButtonElement | null;
     const id = $("#book-ctx").dataset.bookId;
     $("#book-ctx").hidden = true;
-    if (b && id) {
+    if (b && id && b.dataset.act === "bundle") {
+      void getBook(id).then((rec) => rec && pickBundleMate({ fileName: rec.fileName, title: rec.title, author: rec.author }));
+    } else if (b && id) {
       clip = { id, mode: b.dataset.act as "cut" | "copy" };
       updatePasteBtn();
     }

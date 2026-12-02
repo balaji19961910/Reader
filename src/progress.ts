@@ -136,7 +136,7 @@ export function renderProgress(d: ProgressData, L: Labels): string {
     "tags: [progress]",
     "---",
     "",
-    `# Progress — ${d.device}`,
+    `# Progress: ${d.device}`,
     "",
     "↑ [[00 Progress|Progress]]",
     "",

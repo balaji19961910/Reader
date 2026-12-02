@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="stylesheet" href="/src/styles.css" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Reader</title>
     <!-- the web app (iPad, any browser): Home Screen icon and full-screen launch; the Mac and Android apps ignore these -->
     <link rel="manifest" href="/manifest.webmanifest" />
@@ -17,26 +17,27 @@
   </head>
 
   <body data-theme="light">
+    <h1 class="sr-only">Reader</h1>
     <!-- Top toolbar -->
     <header id="toolbar">
-      <button id="btn-toc" class="icon-btn" title="Chapters">
+      <button id="btn-toc" class="icon-btn" title="Chapters" aria-label="Chapters">
         <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M4 10.5c-.83 0-1.5.67-1.5 1.5s.67 1.5 1.5 1.5 1.5-.67 1.5-1.5-.67-1.5-1.5-1.5zm0-6c-.83 0-1.5.67-1.5 1.5S3.17 7.5 4 7.5 5.5 6.83 5.5 6 4.83 4.5 4 4.5zm0 12c-.83 0-1.5.68-1.5 1.5s.68 1.5 1.5 1.5 1.5-.68 1.5-1.5-.67-1.5-1.5-1.5zM7 19h14v-2H7v2zm0-6h14v-2H7v2zm0-8v2h14V5H7z"/></svg>
       </button>
-      <button id="btn-search" class="icon-btn" title="Search / Go to">
+      <button id="btn-search" class="icon-btn" title="Search / Go to" aria-label="Search / Go to">
         <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3S3 5.91 3 9.5 5.91 16 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>
       </button>
       <span id="book-title">Reader</span>
-      <button id="btn-bookmark" class="icon-btn" title="Bookmark this page">
+      <button id="btn-bookmark" class="icon-btn" title="Bookmark this page" aria-label="Bookmark this page">
         <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M17 11v6.97l-5-2.14-5 2.14V5h7V3H7c-1.1 0-2 .9-2 2v16l7-3 7 3V11h-2zm4-4h-2v2h-2V7h-2V5h2V3h2v2h2v2z"/></svg>
       </button>
-      <button id="btn-tts" class="icon-btn" title="Read aloud"></button>
-      <button id="btn-library" class="icon-btn" title="Library">
+      <button id="btn-tts" class="icon-btn" title="Read aloud" aria-label="Read aloud"></button>
+      <button id="btn-library" class="icon-btn" title="Library" aria-label="Library">
         <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6zm16-4H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-1 9H9V9h10v2zm-4 4H9v-2h6v2zm4-8H9V5h10v2z"/></svg>
       </button>
-      <button id="btn-float" class="icon-btn" title="Float on top">
+      <button id="btn-float" class="icon-btn" title="Float on top" aria-label="Float on top">
         <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16 9V4l1 0c.55 0 1-.45 1-1s-.45-1-1-1H7c-.55 0-1 .45-1 1s.45 1 1 1l1 0v5c0 1.66-1.34 3-3 3v2h5.97v7l1 1 1-1v-7H19v-2c-1.66 0-3-1.34-3-3z"/></svg>
       </button>
-      <button id="btn-settings" class="icon-btn" title="Display settings">
+      <button id="btn-settings" class="icon-btn" title="Display settings" aria-label="Display settings">
         <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M9 4v3h5v12h3V7h5V4H9zm-6 8h3v7h3v-7h3V9H3v3z"/></svg>
       </button>
     </header>
@@ -50,7 +51,7 @@
 
     <!-- Progress bar -->
     <footer id="statusbar">
-      <span id="progress-label">—</span>
+      <span id="progress-label">–</span>
     </footer>
 
     <!-- App sections: a tab bar on phones, a sidebar on wide windows (src/nav.ts) -->
@@ -105,7 +106,7 @@
     <!-- Help & user guide -->
     <section id="help" class="overlay">
       <div class="overlay-head">
-        <button id="btn-back-help" class="icon-btn" title="Back">
+        <button id="btn-back-help" class="icon-btn" title="Back" aria-label="Back">
           <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20z"/></svg>
         </button>
         <h2>Help &amp; guide</h2>
@@ -117,7 +118,7 @@
     <!-- Universal text / code viewer -->
     <section id="codeview" class="overlay">
       <div class="overlay-head">
-        <button id="cv-back" class="icon-btn" title="Back">
+        <button id="cv-back" class="icon-btn" title="Back" aria-label="Back">
           <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20z"/></svg>
         </button>
         <h2 id="cv-title" class="cv-title">File</h2>
@@ -126,7 +127,7 @@
             <button data-view="rendered" class="cv-seg">Rendered</button>
             <button data-view="source" class="cv-seg">Source</button>
           </div>
-          <button id="cv-save" class="icon-btn" title="Save" hidden>
+          <button id="cv-save" class="icon-btn" title="Save" hidden aria-label="Save">
             <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M17 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V7l-4-4zm-5 16a3 3 0 1 1 0-6 3 3 0 0 1 0 6zm3-10H5V5h10v4z"/></svg>
           </button>
         </div>
@@ -151,7 +152,7 @@
     <!-- Book details page -->
     <section id="details" class="overlay">
       <div class="overlay-head">
-        <button id="btn-back-details" class="icon-btn" title="Back">
+        <button id="btn-back-details" class="icon-btn" title="Back" aria-label="Back">
           <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20z"/></svg>
         </button>
         <h2>Book details</h2>
@@ -165,10 +166,10 @@
       <div class="overlay-head">
         <h2>Contents</h2>
         <div class="head-actions">
-          <button id="btn-toc-info" class="icon-btn" title="Book details">
+          <button id="btn-toc-info" class="icon-btn" title="Book details" aria-label="Book details">
             <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z"/></svg>
           </button>
-          <button id="btn-close-toc" class="icon-btn" title="Close">
+          <button id="btn-close-toc" class="icon-btn" title="Close" aria-label="Close">
             <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
           </button>
         </div>
@@ -191,7 +192,7 @@
     <section id="search" class="overlay panel-left">
       <div class="overlay-head">
         <h2>Search</h2>
-        <button id="btn-close-search" class="icon-btn" title="Close">
+        <button id="btn-close-search" class="icon-btn" title="Close" aria-label="Close">
           <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
         </button>
       </div>
@@ -217,7 +218,7 @@
     <section id="settings" class="overlay panel">
       <div class="overlay-head">
         <h2>Settings</h2>
-        <button id="btn-close-settings" class="icon-btn" title="Close">
+        <button id="btn-close-settings" class="icon-btn" title="Close" aria-label="Close">
           <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
         </button>
       </div>
@@ -382,14 +383,14 @@
           <div class="setting toggle hl-cfg-row">
             <label for="t-hl-word">Current word</label>
             <div class="hl-cfg-ctrls">
-              <button class="hl-cfg-btn" id="cfg-hl-word" title="Word highlight style">⚙</button>
+              <button class="hl-cfg-btn" id="cfg-hl-word" title="Word highlight style" aria-label="Word highlight style"><svg class="ic" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M19.14 12.94a7.07 7.07 0 0 0 0-1.88l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7 7 0 0 0-1.63-.94l-.36-2.54A.5.5 0 0 0 13.9 2h-3.8a.5.5 0 0 0-.49.42l-.36 2.54c-.59.24-1.13.56-1.63.94l-2.39-.96a.5.5 0 0 0-.6.22L2.71 8.48a.5.5 0 0 0 .12.64l2.03 1.58a7.07 7.07 0 0 0 0 1.88l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32c.13.22.39.3.6.22l2.39-.96c.5.38 1.04.7 1.63.94l.36 2.54c.05.24.25.42.49.42h3.8c.24 0 .45-.18.49-.42l.36-2.54c.59-.24 1.13-.56 1.63-.94l2.39.96c.22.08.47 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58zM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7z"/></svg></button>
               <input id="t-hl-word" type="checkbox" />
             </div>
           </div>
           <div class="setting toggle hl-cfg-row">
             <label for="t-hl-sentence">Current sentence</label>
             <div class="hl-cfg-ctrls">
-              <button class="hl-cfg-btn" id="cfg-hl-sentence" title="Sentence highlight style">⚙</button>
+              <button class="hl-cfg-btn" id="cfg-hl-sentence" title="Sentence highlight style" aria-label="Sentence highlight style"><svg class="ic" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M19.14 12.94a7.07 7.07 0 0 0 0-1.88l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7 7 0 0 0-1.63-.94l-.36-2.54A.5.5 0 0 0 13.9 2h-3.8a.5.5 0 0 0-.49.42l-.36 2.54c-.59.24-1.13.56-1.63.94l-2.39-.96a.5.5 0 0 0-.6.22L2.71 8.48a.5.5 0 0 0 .12.64l2.03 1.58a7.07 7.07 0 0 0 0 1.88l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32c.13.22.39.3.6.22l2.39-.96c.5.38 1.04.7 1.63.94l.36 2.54c.05.24.25.42.49.42h3.8c.24 0 .45-.18.49-.42l.36-2.54c.59-.24 1.13-.56 1.63-.94l2.39.96c.22.08.47 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58zM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7z"/></svg></button>
               <input id="t-hl-sentence" type="checkbox" />
             </div>
           </div>
@@ -421,10 +422,10 @@
     <div id="study-root">
       <section id="study-home" class="st-screen">
         <div class="overlay-head">
-          <button id="study-back" class="icon-btn" title="Back"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20z"/></svg></button>
+          <button id="study-back" class="icon-btn" title="Back" aria-label="Back"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20z"/></svg></button>
           <h2 id="study-home-title">Study</h2>
           <button id="study-sync" class="sync-pill" data-state="off" title="Sync" aria-label="Sync status"><i aria-hidden="true"></i><span>Sync</span></button>
-          <button id="study-gear" class="icon-btn" title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M19.14 12.94a7.07 7.07 0 0 0 0-1.88l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7 7 0 0 0-1.63-.94l-.36-2.54A.5.5 0 0 0 13.9 2h-3.8a.5.5 0 0 0-.49.42l-.36 2.54c-.59.24-1.13.56-1.63.94l-2.39-.96a.5.5 0 0 0-.6.22L2.71 8.48a.5.5 0 0 0 .12.64l2.03 1.58a7.07 7.07 0 0 0 0 1.88l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32c.13.22.39.3.6.22l2.39-.96c.5.38 1.04.7 1.63.94l.36 2.54c.05.24.25.42.49.42h3.8c.24 0 .45-.18.49-.42l.36-2.54c.59-.24 1.13-.56 1.63-.94l2.39.96c.22.08.47 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58zM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7z"/></svg></button>
+          <button id="study-gear" class="icon-btn" title="Settings" aria-label="Settings"><svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M19.14 12.94a7.07 7.07 0 0 0 0-1.88l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7 7 0 0 0-1.63-.94l-.36-2.54A.5.5 0 0 0 13.9 2h-3.8a.5.5 0 0 0-.49.42l-.36 2.54c-.59.24-1.13.56-1.63.94l-2.39-.96a.5.5 0 0 0-.6.22L2.71 8.48a.5.5 0 0 0 .12.64l2.03 1.58a7.07 7.07 0 0 0 0 1.88l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32c.13.22.39.3.6.22l2.39-.96c.5.38 1.04.7 1.63.94l.36 2.54c.05.24.25.42.49.42h3.8c.24 0 .45-.18.49-.42l.36-2.54c.59-.24 1.13-.56 1.63-.94l2.39.96c.22.08.47 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58zM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7z"/></svg></button>
         </div>
         <input id="study-q" class="search-input" type="search" placeholder="Search notes, chapters, IDs (pol2-06)…" />
         <div id="study-tabs" class="chip-row" role="tablist"></div>
@@ -442,7 +443,7 @@
       </section>
       <section id="study-chapter" class="st-screen">
         <div class="overlay-head">
-          <button id="study-chapter-back" class="icon-btn" title="Back"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20z"/></svg></button>
+          <button id="study-chapter-back" class="icon-btn" title="Back" aria-label="Back"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20z"/></svg></button>
           <h2 id="study-chapter-title" class="st-title"></h2>
           <span style="width:40px"></span>
         </div>
@@ -450,15 +451,15 @@
       </section>
       <section id="study-note" class="st-screen">
         <div class="overlay-head">
-          <button id="study-note-back" class="icon-btn" title="Back"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20z"/></svg></button>
+          <button id="study-note-back" class="icon-btn" title="Back" aria-label="Back"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20z"/></svg></button>
           <h2 id="study-note-title" class="st-title"></h2>
           <div class="note-chips">
-          <button id="study-note-cards" class="chip" data-act="note-cards" title="Review this note's flashcards" hidden></button>
-          <button id="study-note-test" class="chip" data-act="note-test" title="Test yourself on this note" hidden></button>
-          <button id="study-note-practice" class="chip" data-act="note-practice" title="Practice problems for this topic" hidden></button>
-          <button id="study-note-skip" class="chip" data-act="note-skip" title="Skip parts of notes: beyond the book, answers, questions, introductions…" aria-expanded="false">Skip</button>
-          <button id="study-note-outline" class="chip" data-act="note-outline" title="Headings of this note" aria-expanded="false">Outline</button>
-          <button id="study-follow" class="chip" title="Scroll with the audio" hidden>Follow audio</button>
+          <button id="study-note-cards" class="chip" data-act="note-cards" title="Review this note's flashcards" hidden aria-label="Review this note's flashcards"></button>
+          <button id="study-note-test" class="chip" data-act="note-test" title="Test yourself on this note" hidden aria-label="Test yourself on this note"></button>
+          <button id="study-note-practice" class="chip" data-act="note-practice" title="Practice problems for this topic" hidden aria-label="Practice problems for this topic"></button>
+          <button id="study-note-skip" class="chip" data-act="note-skip" title="Skip parts of notes: beyond the book, answers, questions, introductions…" aria-expanded="false" aria-label="Skip parts of notes: beyond the book, answers, questions, introductions…">Skip</button>
+          <button id="study-note-outline" class="chip" data-act="note-outline" title="Headings of this note" aria-expanded="false" aria-label="Headings of this note">Outline</button>
+          <button id="study-follow" class="chip" title="Scroll with the audio" hidden aria-label="Scroll with the audio">Follow audio</button>
           </div>
         </div>
         <nav id="study-note-toc" class="nl-toc" hidden aria-label="Outline"></nav>
@@ -467,7 +468,7 @@
       </section>
       <section id="study-page" class="st-screen">
         <div class="overlay-head">
-          <button id="study-page-back" class="icon-btn" title="Back"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20z"/></svg></button>
+          <button id="study-page-back" class="icon-btn" title="Back" aria-label="Back"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20z"/></svg></button>
           <h2 id="study-page-title" class="st-title"></h2>
           <span style="width:40px"></span>
         </div>
@@ -475,7 +476,7 @@
       </section>
       <section id="study-problems" class="st-screen">
         <div class="overlay-head">
-          <button id="study-problems-back" class="icon-btn" title="Back"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20z"/></svg></button>
+          <button id="study-problems-back" class="icon-btn" title="Back" aria-label="Back"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20z"/></svg></button>
           <h2 id="study-problems-title" class="st-title">Practice</h2>
           <span style="width:40px"></span>
         </div>
@@ -483,7 +484,7 @@
       </section>
       <section id="study-problem" class="st-screen">
         <div class="overlay-head">
-          <button id="study-problem-back" class="icon-btn" title="Back"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20z"/></svg></button>
+          <button id="study-problem-back" class="icon-btn" title="Back" aria-label="Back"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20z"/></svg></button>
           <h2 id="study-problem-title" class="st-title"></h2>
           <span style="width:40px"></span>
         </div>
@@ -491,7 +492,7 @@
       </section>
       <section id="study-review" class="st-screen">
         <div class="overlay-head">
-          <button id="study-review-back" class="icon-btn" title="Back"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20z"/></svg></button>
+          <button id="study-review-back" class="icon-btn" title="Back" aria-label="Back"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20z"/></svg></button>
           <h2 id="study-review-title" class="st-title">Review</h2>
           <span style="width:40px"></span>
         </div>
@@ -499,7 +500,7 @@
       </section>
       <section id="study-quiz" class="st-screen">
         <div class="overlay-head">
-          <button id="study-quiz-back" class="icon-btn" title="Back"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20z"/></svg></button>
+          <button id="study-quiz-back" class="icon-btn" title="Back" aria-label="Back"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20z"/></svg></button>
           <h2 id="study-quiz-title" class="st-title">Test</h2>
           <span style="width:40px"></span>
         </div>
@@ -515,14 +516,14 @@
           <span id="sp-time"></span>
         </div>
         <div class="sp-row sp-controls">
-          <button id="sp-prev" class="icon-btn" title="Previous part"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg></button>
-          <button id="sp-back" class="icon-btn" title="Back 30 s"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 5V1L7 6l5 5V7a6 6 0 1 1-6 6H4a8 8 0 1 0 8-8z"/></svg></button>
-          <button id="sp-play" class="icon-btn sp-main" title="Play / pause"></button>
-          <button id="sp-fwd" class="icon-btn" title="Forward 30 s"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 5V1l5 5-5 5V7a6 6 0 1 0 6 6h2a8 8 0 1 1-8-8z"/></svg></button>
-          <button id="sp-next" class="icon-btn" title="Next part"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg></button>
+          <button id="sp-prev" class="icon-btn" title="Previous part" aria-label="Previous part"><svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg></button>
+          <button id="sp-back" class="icon-btn" title="Back 30 s" aria-label="Back 30 s"><svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M12 5V1L7 6l5 5V7a6 6 0 1 1-6 6H4a8 8 0 1 0 8-8z"/></svg></button>
+          <button id="sp-play" class="icon-btn sp-main" title="Play / pause" aria-label="Play / pause"></button>
+          <button id="sp-fwd" class="icon-btn" title="Forward 30 s" aria-label="Forward 30 s"><svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M12 5V1l5 5-5 5V7a6 6 0 1 0 6 6h2a8 8 0 1 1-8-8z"/></svg></button>
+          <button id="sp-next" class="icon-btn" title="Next part" aria-label="Next part"><svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg></button>
           <button id="sp-voice" class="chip sp-voice" title="Voice and version" aria-label="Voice and version"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z"/></svg><span id="sp-voice-name"></span></button>
           <button id="sp-rate" class="chip">1×</button>
-          <button id="sp-note" class="icon-btn" title="Open the note here"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"/></svg></button>
+          <button id="sp-note" class="icon-btn" title="Open the note here" aria-label="Open the note here"><svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"/></svg></button>
         </div>
       </div>
       <div id="study-full" class="sf" hidden role="dialog" aria-label="Now playing">
@@ -544,7 +545,7 @@
           <div class="sf-scrub">
             <div class="sf-label">Whole track</div>
             <div class="sf-wrap"><div id="sf-ticks" class="sf-ticks" aria-hidden="true"></div><input id="sf-seek" type="range" step="1" aria-label="Position in the whole track"><output id="sf-bubble" class="sf-bubble" hidden></output></div>
-            <div class="sf-times"><button id="sf-pos" class="sf-timebtn" title="Go to an exact time">0:00</button><span id="sf-left"></span></div>
+            <div class="sf-times"><button id="sf-pos" class="sf-timebtn" title="Go to an exact time" aria-label="Go to an exact time">0:00</button><span id="sf-left"></span></div>
           </div>
           <form id="sf-goto" class="sf-goto" hidden>
             <label for="sf-goto-input">Go to</label>
@@ -555,11 +556,11 @@
           </form>
 
           <div class="sf-controls">
-            <button id="sf-prev" class="icon-btn sf-btn" title="Previous part" aria-label="Previous part"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg></button>
-            <button id="sf-back" class="icon-btn sf-btn" title="Back 30 s" aria-label="Back 30 seconds"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 5V1L7 6l5 5V7a6 6 0 1 1-6 6H4a8 8 0 1 0 8-8z"/></svg><span class="sf-n">30</span></button>
+            <button id="sf-prev" class="icon-btn sf-btn" title="Previous part" aria-label="Previous part"><svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg></button>
+            <button id="sf-back" class="icon-btn sf-btn" title="Back 30 s" aria-label="Back 30 seconds"><svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M12 5V1L7 6l5 5V7a6 6 0 1 1-6 6H4a8 8 0 1 0 8-8z"/></svg><span class="sf-n">30</span></button>
             <button id="sf-play" class="icon-btn sf-btn sf-main" aria-label="Play or pause"></button>
-            <button id="sf-fwd" class="icon-btn sf-btn" title="Forward 30 s" aria-label="Forward 30 seconds"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 5V1l5 5-5 5V7a6 6 0 1 0 6 6h2a8 8 0 1 1-8-8z"/></svg><span class="sf-n">30</span></button>
-            <button id="sf-next" class="icon-btn sf-btn" title="Next part" aria-label="Next part"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg></button>
+            <button id="sf-fwd" class="icon-btn sf-btn" title="Forward 30 s" aria-label="Forward 30 seconds"><svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M12 5V1l5 5-5 5V7a6 6 0 1 0 6 6h2a8 8 0 1 1-8-8z"/></svg><span class="sf-n">30</span></button>
+            <button id="sf-next" class="icon-btn sf-btn" title="Next part" aria-label="Next part"><svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg></button>
           </div>
           <div class="sf-row2">
             <button class="chip sf-chip" data-nudge="-5">−5 s</button>
@@ -589,19 +590,19 @@
 
     <!-- Selection popup (highlight / note / copy) -->
     <div id="sel-popup" class="sel-popup" hidden>
-      <button class="hl-color" data-color="#ffe08a" title="Yellow" style="background:#ffe08a"></button>
-      <button class="hl-color" data-color="#a8e6b8" title="Green" style="background:#a8e6b8"></button>
-      <button class="hl-color" data-color="#a8d4ff" title="Blue" style="background:#a8d4ff"></button>
-      <button class="hl-color" data-color="#ffb3c6" title="Pink" style="background:#ffb3c6"></button>
+      <button class="hl-color" data-color="#ffe08a" title="Yellow" style="background:#ffe08a" aria-label="Yellow"></button>
+      <button class="hl-color" data-color="#a8e6b8" title="Green" style="background:#a8e6b8" aria-label="Green"></button>
+      <button class="hl-color" data-color="#a8d4ff" title="Blue" style="background:#a8d4ff" aria-label="Blue"></button>
+      <button class="hl-color" data-color="#ffb3c6" title="Pink" style="background:#ffb3c6" aria-label="Pink"></button>
       <span class="sel-sep"></span>
-      <button id="sel-note" class="sel-act" title="Add note">Note</button>
-      <button id="sel-copy" class="sel-act" title="Copy">Copy</button>
+      <button id="sel-note" class="sel-act" title="Add note" aria-label="Add note">Note</button>
+      <button id="sel-copy" class="sel-act" title="Copy" aria-label="Copy">Copy</button>
     </div>
 
     <!-- ▶ source menu: TTS vs Audiobook -->
     <div id="play-menu" class="play-menu" hidden>
-      <button id="menu-tts">🔊 Text-to-speech</button>
-      <button id="menu-audio">🎧 Audiobook</button>
+      <button id="menu-tts"><svg class="ic" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 7.97v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/></svg> Text-to-speech</button>
+      <button id="menu-audio"><svg class="ic" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 1a9 9 0 0 0-9 9v7a3 3 0 0 0 3 3h3v-8H5v-2a7 7 0 0 1 14 0v2h-4v8h3a3 3 0 0 0 3-3v-7a9 9 0 0 0-9-9z"/></svg> Audiobook</button>
     </div>
 
     <!-- Unified playback bar (TTS + audiobook): queue strip + progress + controls -->
@@ -619,22 +620,22 @@
         <span id="pb-dur" class="pb-t">0:00</span>
       </div>
       <div class="pb-controls">
-        <button id="pb-back" class="icon-btn" title="Back 10s">
+        <button id="pb-back" class="icon-btn" title="Back 10s" aria-label="Back 10s">
           <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M11 18V6l-8.5 6 8.5 6zm.5-6 8.5 6V6l-8.5 6z"/></svg>
         </button>
-        <button id="pb-play" class="icon-btn" title="Play / pause"></button>
+        <button id="pb-play" class="icon-btn" title="Play / pause" aria-label="Play / pause"></button>
         <!-- TTS keeps a single, simple bar: stop inline -->
-        <button id="pb-stop" class="icon-btn pb-tts-only" title="Stop">
+        <button id="pb-stop" class="icon-btn pb-tts-only" title="Stop" aria-label="Stop">
           <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 6h12v12H6z"/></svg>
         </button>
-        <button id="pb-fwd" class="icon-btn" title="Forward 10s">
+        <button id="pb-fwd" class="icon-btn" title="Forward 10s" aria-label="Forward 10s">
           <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M4 18l8.5-6L4 6v12zm9-12v12l8.5-6L13 6z"/></svg>
         </button>
         <!-- audiobook gets the "more" sheet (repeat / prev / next / queue) -->
-        <button id="pb-more" class="icon-btn pb-audio-only" title="More">
+        <button id="pb-more" class="icon-btn pb-audio-only" title="More" aria-label="More">
           <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/></svg>
         </button>
-        <button id="pb-speed-btn" class="pb-speed-btn pb-tts-only" title="Playback speed"><span id="pb-speed-label">1×</span></button>
+        <button id="pb-speed-btn" class="pb-speed-btn pb-tts-only" title="Playback speed" aria-label="Playback speed"><span id="pb-speed-label">1×</span></button>
       </div>
     </footer>
 
@@ -646,22 +647,22 @@
           <button id="pm-close" class="ss-close" aria-label="Close">✕</button>
         </div>
         <div class="pm-row1">
-          <button id="pb-repeat" class="pm-chip" title="Repeat">
+          <button id="pb-repeat" class="pm-chip" title="Repeat" aria-label="Repeat">
             <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z"/></svg>
             <span id="pb-repeat-label">No repeat</span>
           </button>
-          <button id="pm-speed" class="pm-chip" title="Playback speed">
+          <button id="pm-speed" class="pm-chip" title="Playback speed" aria-label="Playback speed">
             <span id="pm-speed-label">1×</span> speed
           </button>
         </div>
         <div class="pm-row2">
-          <button id="pb-prev" class="pm-big" title="Previous track">
+          <button id="pb-prev" class="pm-big" title="Previous track" aria-label="Previous track">
             <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg>
           </button>
-          <button id="pm-stop" class="pm-big" title="Stop">
+          <button id="pm-stop" class="pm-big" title="Stop" aria-label="Stop">
             <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 6h12v12H6z"/></svg>
           </button>
-          <button id="pb-next" class="pm-big" title="Next track">
+          <button id="pb-next" class="pm-big" title="Next track" aria-label="Next track">
             <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/></svg>
           </button>
         </div>
@@ -719,7 +720,7 @@
     <div id="audio-src-sheet" class="sheet-backdrop" hidden>
       <div class="speed-sheet" role="dialog" aria-label="Import audiobook">
         <div class="ss-title">Add audiobook</div>
-        <button id="src-folder" class="open-btn">📁 Choose a folder</button>
+        <button id="src-folder" class="open-btn"><svg class="ic" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M10 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-2z"/></svg> Choose a folder</button>
         <button id="src-files" class="open-btn ghost">🎵 Choose files</button>
         <button id="src-cancel" class="open-btn ghost">Cancel</button>
       </div>
@@ -792,7 +793,7 @@
             <button type="button" data-src="book" class="hl-src-btn">From book</button>
             <button type="button" data-src="sample" class="hl-src-btn">Samples</button>
           </div>
-          <button type="button" id="hl-shuffle" class="hl-shuffle" title="Try another passage">🔀 Another</button>
+          <button type="button" id="hl-shuffle" class="hl-shuffle" title="Try another passage" aria-label="Try another passage">🔀 Another</button>
         </div>
         <div class="hl-preview" id="hl-preview"></div>
 

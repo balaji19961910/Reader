@@ -332,7 +332,7 @@ function wheel(b: Box, add: Make) {
     q = col(t, /question/),
     a = col(t, /answer|build/);
   if (q < 0 || a < 0) return;
-  for (const r of t.rows) if (r[q] && r[a]) add({ kind: "recall", from: "dimension", q: `${topic ? topic + " — " : ""}${d >= 0 ? plain(r[d]) + ": " : ""}${plain(r[q])}`, answer: plain(r[a]) });
+  for (const r of t.rows) if (r[q] && r[a]) add({ kind: "recall", from: "dimension", q: `${topic ? topic + " · " : ""}${d >= 0 ? plain(r[d]) + ": " : ""}${plain(r[q])}`, answer: plain(r[a]) });
 }
 function inference(b: Box, all: Box[], add: Make) {
   const i = all.indexOf(b);

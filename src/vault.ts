@@ -130,9 +130,9 @@ async function gh(
       signal: ctl.signal,
       cache: "no-store",
     });
-    if (r.status === 401) throw new Error("GitHub token not accepted — make a new one (⚙).");
+    if (r.status === 401) throw new Error("GitHub token not accepted. Make a new one (⚙).");
     if (r.status === 403 && r.headers.get("x-ratelimit-remaining") === "0")
-      throw new Error("GitHub rate limit reached — try again in an hour.");
+      throw new Error("GitHub rate limit reached. Try again in an hour.");
     if (opts.write && (r.status === 403 || r.status === 404))
       throw new Error("The GitHub token can only read. To save progress, give it Contents: Read and write (⚙).");
     if (r.status === 404 && opts.allow404) return r;
@@ -178,7 +178,7 @@ export async function syncVault(
   onProgress?: (done: number, total: number) => void,
 ): Promise<{ changed: number; removed: number; upToDate: boolean; data: VaultData }> {
   const c = vaultConf();
-  if (!c) throw new Error("Vault not set up — add the GitHub repository and token (⚙).");
+  if (!c) throw new Error("Vault not set up. Add the GitHub repository and token (⚙).");
   let data = (await loadVault()) || null; // loadVault also repairs how large files are stored
   if (data && (data.repo !== c.repo || data.branch !== c.branch)) data = null;
 

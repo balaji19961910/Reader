@@ -159,6 +159,8 @@ class MainActivity : TauriActivity() {
   // reaching native, which left volume keys dead when paging was off).
   override fun onWebViewCreate(webView: WebView) {
     this.webView = webView
+    // follow the phone's own text size (Settings → Display → Font size), so larger text works here too (antislop R-39)
+    webView.settings.textZoom = (resources.configuration.fontScale * 100).toInt().coerceIn(85, 200)
     webView.addJavascriptInterface(Bridge(), "ReaderNative")
   }
 

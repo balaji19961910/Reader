@@ -16,6 +16,7 @@
 // ---------------------------------------------------------------------------
 
 import { get, set, del, keys } from "idb-keyval";
+import { icon } from "./icons";
 import { gunzipSync, strFromU8 } from "fflate";
 import { marked } from "marked";
 import { openDiagram, prepareMermaid } from "./mermaidView";
@@ -673,7 +674,7 @@ function indexPlans(l: Library) {
     plans.push(pl);
     for (const b of pl.blocks)
       for (const sc of b.sections)
-        for (const it of sc.items) planItems.set(it.key, { item: it, label: `${it.text} — ${sc.title || b.title} (${pl.title})` });
+        for (const it of sc.items) planItems.set(it.key, { item: it, label: `${it.text} · ${sc.title || b.title} (${pl.title})` });
   }
   const hp = vaultCfg?.plan?.holidays || "UPSC/zz Guide/Plan and Method/Holidays.md";
   holidays = parseHolidays(l.notes.find((x) => x.path === hp)?.text || "");
@@ -762,7 +763,7 @@ export function saveProgress(force = false): Promise<string> {
 async function doSaveProgress(force: boolean): Promise<string> {
   clearTimeout(progTimer);
   progTimer = 0;
-  if (!progressOn()) return "Saving progress to git is off (⚙).";
+  if (!progressOn()) return "Saving progress to git is off (Settings).";
   if (!lib) return "";
   const d = await progressData();
   const fp = fingerprint(d);
@@ -996,7 +997,7 @@ function setupCard(): string {
   if (driveConnected() && hasReadAccess() && !hasAppDataAccess())
     steps.push(`<div class="su-step"><span>🔄 <b>Reconnect Google Drive once</b> so your devices share git and settings through Reader's hidden app folder in Drive.</span><button class="open-btn" data-act="connect">Reconnect</button></div>`);
   if (!driveConnected() || !hasReadAccess())
-    steps.push(`<div class="su-step"><span>☁ <b>Connect Google Drive</b> for audio, PDFs and books${booksFolder() ? ` (${esc(booksFolder())})` : ""}.</span><button class="open-btn" data-act="connect">Connect</button></div>`);
+    steps.push(`<div class="su-step"><span>${icon("cloud")} <b>Connect Google Drive</b> for audio, PDFs and books${booksFolder() ? ` (${esc(booksFolder())})` : ""}.</span><button class="open-btn" data-act="connect">Connect</button></div>`);
   if (localStorage.getItem(SETUP_MOVE) === "1")
     steps.push(`<div class="su-step"><span>📚 Your books are in <b>${esc(vaultCfg?.sources?.legacyBooks || "ReaderAppData")}</b>. Move them to <b>${esc(booksFolder())}</b>? Drive moves them in place: nothing is deleted or uploaded again.</span><button class="open-btn" data-act="move-books">Move</button><button class="open-btn ghost" data-act="move-books-no">Not now</button></div>`);
   if (progStatus && /can only read/.test(progStatus))
@@ -1004,8 +1005,8 @@ function setupCard(): string {
   return steps.length ? `<div class="su-card" role="region" aria-label="Set up"><div class="pl-kicker">Set up</div>${steps.join("")}</div>` : "";
 }
 function progressLine(): string {
-  if (!vaultConf()) return "Progress is kept on this device. Set up the vault repository (⚙) to share it.";
-  if (!progressOn()) return "Progress is kept on this device. Turn on “Save progress to git” in ⚙ to share it with your other devices and Obsidian.";
+  if (!vaultConf()) return "Progress is kept on this device. Set up the vault repository (Settings) to share it.";
+  if (!progressOn()) return "Progress is kept on this device. Turn on “Save progress to git” in Settings to share it with your other devices and Obsidian.";
   if (progStatus) return progStatus;
   const at = Number(localStorage.getItem(PROG_AT) || 0);
   const name = `${progressFolder()}/${cleanDevice(deviceName())}.md`;
@@ -1119,11 +1120,11 @@ async function doRefresh(force: boolean): Promise<string> {
       : `Synced ${r.changed} file${r.changed === 1 ? "" : "s"} from git (${r.data.commit.slice(0, 7)})${r.removed ? `, ${r.removed} removed` : ""} · ${l.chapters.length} chapters, ${l.notes.length} notes.`;
   }
   if (!driveConnected())
-    return lib ? "Drive not connected — showing the saved library." : "Set up the vault repository (⚙) to load your notes.";
+    return lib ? "Drive not connected. Showing the saved library." : "Set up the vault repository (Settings) to load your notes.";
   if (!hasReadAccess())
-    return "Reconnect Google Drive once (⚙) so Reader may read the Study library and audio.";
+    return "Reconnect Google Drive once (Settings) so Reader may read the Study library and audio.";
   const meta = await driveFindByName("library.json.gz");
-  if (!meta) return "No vault repository set up and no Study Library/library.json.gz in Drive (⚙).";
+  if (!meta) return "No vault repository set up and no Study Library/library.json.gz in Drive (Settings).";
   const old = await get<{ modifiedTime?: string }>(LIB_META);
   if (!force && lib && old?.modifiedTime === meta.modifiedTime) return "Library is up to date.";
   const blob = await driveDownload(meta.id);
@@ -1823,6 +1824,7 @@ function renderHome() {
     .join("");
   $("#study-areas").hidden = section === "today";
   const body = $("#study-body");
+  body.classList.remove("has-setup"); // Today sets it again when its setup card is the one primary action
   const q = $<HTMLInputElement>("#study-q").value.trim();
   paintSync();
   if (!lib) {
@@ -1968,7 +1970,7 @@ function renderChapters(body: HTMLElement) {
     html += `<h3 class="st-h">${esc(s)}</h3>`;
     for (const c of inArea.filter((x) => x.subject === s).sort((a, b) => a.order - b.order)) html += chapterRow(c);
   }
-  if (!inArea.length) html += `<p class="st-note">No audio chapters in ${esc(area)} yet — see Notes.</p>`;
+  if (!inArea.length) html += `<p class="st-note">No audio chapters in ${esc(area)} yet. See Notes.</p>`;
   body.innerHTML = html;
 }
 
@@ -2024,11 +2026,11 @@ function renderNotesTree(body: HTMLElement) {
     .map((c, i) => `<button data-folder="${esc(crumbs.slice(1, i + 1).join("/"))}">${esc(c)}</button>`)
     .join("<span>›</span>")}</nav>`;
   for (const [f, n] of [...folders].sort((a, b) => a[0].localeCompare(b[0])))
-    html += `<button class="st-row" data-folder="${esc(prefix + f)}"><span class="st-row-main"><span class="st-row-title">📁 ${esc(f)}</span><span class="st-row-sub">${n} note${n === 1 ? "" : "s"}</span></span><span class="st-chev" aria-hidden="true">›</span></button>`;
+    html += `<button class="st-row" data-folder="${esc(prefix + f)}"><span class="st-row-main"><span class="st-row-title">${icon("folder")} ${esc(f)}</span><span class="st-row-sub">${n} note${n === 1 ? "" : "s"}</span></span><span class="st-chev" aria-hidden="true">›</span></button>`;
   for (const n of files.sort((a, b) => a.path.localeCompare(b.path)))
     html += `<button class="st-row" data-note="${esc(n.path)}"><span class="st-row-main"><span class="st-row-title">${esc(n.title)}</span><span class="st-row-sub">${esc(n.path.split("/").pop()!)}</span></span></button>`;
   for (const p of pages.sort((a, b) => a.path.localeCompare(b.path)))
-    html += `<button class="st-row" data-page="${esc(p.path)}"><span class="st-row-main"><span class="st-row-title">🌐 ${esc(p.title)}</span><span class="st-row-sub">interactive page</span></span></button>`;
+    html += `<button class="st-row" data-page="${esc(p.path)}"><span class="st-row-main"><span class="st-row-title">${icon("page")} ${esc(p.title)}</span><span class="st-row-sub">interactive page</span></span></button>`;
   body.innerHTML = html;
 }
 
@@ -2041,7 +2043,7 @@ function renderDownloads(body: HTMLElement) {
   for (const [id, f] of inflight) {
     const info = trackIndex.get(id);
     void f;
-    html += `<div class="st-dlrow"><span>${esc(info?.chapter.title || id)} — ${esc(info?.track.voice || "")}</span>${dlChip(id)}</div>`;
+    html += `<div class="st-dlrow"><span>${esc(info?.chapter.title || id)} · ${esc(info?.track.voice || "")}</span>${dlChip(id)}</div>`;
   }
   for (const id of ids.sort((a, b) => downloads[b].lastPlayed - downloads[a].lastPlayed)) {
     const info = trackIndex.get(id);
@@ -2167,7 +2169,7 @@ function renderPlan(body: HTMLElement) {
 function toggleTick(key: string) {
   const x = planItems.get(key);
   if (!x) return;
-  if (x.item.checked) return toast("Ticked in the note itself — untick it in Obsidian.");
+  if (x.item.checked) return toast("Ticked in the note itself. Untick it in Obsidian.");
   setTick(key, !itemDone(x.item));
   markProgress(2 * 60000); // a burst of ticks becomes one commit
   redrawKeepingFocus(`[data-tick="${key}"]`);
@@ -2193,7 +2195,7 @@ function problemRow(p: Problem): string {
   const langs = [...new Set([...Object.keys(p.code), ...p.solutions.map((s) => s.lang)])].map((l) => LANG_NAME[l as keyof typeof LANG_NAME] || l);
   const sub = [p.kind === "tests" ? `${p.tests.length + p.largeCount} tests` : p.kind, p.solutions.length ? `${p.solutions.length} solution${p.solutions.length === 1 ? "" : "s"}` : "", Object.keys(p.code).length ? "your code" : "", langs.join(" · ")]
     .filter(Boolean).join(" · ");
-  return `<button class="st-row" data-problem="${esc(p.id)}"><span class="st-row-main"><span class="st-row-title">💻 ${esc(p.title)}</span><span class="st-row-sub">${esc(sub)}</span></span>${d ? `<span class="pr-diff ${d}">${esc(p.difficulty)}</span>` : ""}</button>`;
+  return `<button class="st-row" data-problem="${esc(p.id)}"><span class="st-row-main"><span class="st-row-title">${icon("code")} ${esc(p.title)}</span><span class="st-row-sub">${esc(sub)}</span></span>${d ? `<span class="pr-diff ${d}">${esc(p.difficulty)}</span>` : ""}</button>`;
 }
 function openProblems(title: string, items: Problem[]) {
   $("#study-problems-title").textContent = `Practice · ${title}`;
@@ -2248,7 +2250,7 @@ async function paintRunner(p: Problem) {
   const remote = remoteConf();
   const chips = RUN_LANGS.map((l) => {
     const local = (LOCAL_LANGS as string[]).includes(l);
-    const where = local ? "on this device" : remote ? "on the Mac" : "needs the Mac runner (⚙)";
+    const where = local ? "on this device" : remote ? "on the Mac" : "needs the Mac runner (Settings)";
     return `<button class="chip ${l === runLang ? "on" : ""}" data-runlang="${l}" title="${esc(where)}">${esc(LANG_NAME[l])}${local ? "" : " · Mac"}</button>`;
   }).join("");
   box.innerHTML = `<div class="chip-row st-wrap">${chips}</div>
@@ -2258,7 +2260,7 @@ async function paintRunner(p: Problem) {
       <button class="open-btn ghost" data-act="code-reset" title="Your code from git, else the starter">Reset</button>
       ${p.solutions.some((s) => s.lang === runLang) ? `<button class="open-btn ghost" data-act="code-solution">Load a solution</button>` : ""}
     </div>
-    <p class="st-note" id="pr-run-where">${(LOCAL_LANGS as string[]).includes(runLang) ? `Runs offline on this device. Time limit ${runLimit() / 1000} s.${runLang === "python" ? " Python takes a few seconds to start the first time." : ""}` : remote ? "Runs on the Mac runner over Wi-Fi." : "Java and Rust run on the Mac: set up the Mac runner in ⚙."}${p.largeCount ? ` The ${p.largeCount} large speed test${p.largeCount === 1 ? "" : "s"} run only on the Mac.` : ""}</p>
+    <p class="st-note" id="pr-run-where">${(LOCAL_LANGS as string[]).includes(runLang) ? `Runs offline on this device. Time limit ${runLimit() / 1000} s.${runLang === "python" ? " Python takes a few seconds to start the first time." : ""}` : remote ? "Runs on the Mac runner over Wi-Fi." : "Java and Rust run on the Mac: set up the Mac runner in Settings."}${p.largeCount ? ` The ${p.largeCount} large speed test${p.largeCount === 1 ? "" : "s"} run only on the Mac.` : ""}</p>
     <div id="pr-results" aria-live="polite"></div>`;
   await mountEditor(document.getElementById("pr-editor")!, startCode(p, runLang), `code.${LANG_EXT[runLang]}`, (code) => {
     try {
@@ -2301,7 +2303,7 @@ async function runCode() {
   const code = hasEditor() ? editorCode() : startCode(p, runLang); // never run an empty editor by mistake
   const local = (LOCAL_LANGS as string[]).includes(runLang);
   const remote = remoteConf();
-  if (!local && !remote) return toast("Set up the Mac runner in ⚙ to run Java and Rust.");
+  if (!local && !remote) return toast("Set up the Mac runner in Settings to run Java and Rust.");
   if (!code.trim()) return toast("No code to run yet: write your solution, or load one.");
   running = true;
   if (btn) (btn.disabled = true), (btn.textContent = "Running…");
@@ -2466,7 +2468,7 @@ function startReview(list: Card[], title: string) {
   reviewI = 0;
   revealed = false;
   reviewTitle = title;
-  if (!reviewQ.length) return toast("Nothing due here — come back later.");
+  if (!reviewQ.length) return toast("Nothing due here. Come back later.");
   show("review");
   renderReview();
 }
@@ -2476,7 +2478,7 @@ function renderReview() {
   $("#study-review-title").textContent = reviewTitle;
   const c = reviewQ[reviewI];
   if (!c) {
-    box.innerHTML = `<div class="fc-done"><p>Done — ${reviewQ.length} card${reviewQ.length === 1 ? "" : "s"} reviewed.</p><button class="open-btn" data-act="review-close">Back</button></div>`;
+    box.innerHTML = `<div class="fc-done"><p>Done: ${reviewQ.length} card${reviewQ.length === 1 ? "" : "s"} reviewed.</p><button class="open-btn" data-act="review-close">Back</button></div>`;
     (box.querySelector("button") as HTMLElement)?.focus();
     return;
   }
@@ -2549,7 +2551,7 @@ function renderSearch(body: HTMLElement, q: string) {
   for (const pr of problems.filter((p) => p.title.toLowerCase().includes(ql) || p.tags.some((t) => t.toLowerCase() === ql)).slice(0, 30))
     html += problemRow(pr);
   for (const p of L.pages.filter((p) => p.title.toLowerCase().includes(ql)))
-    html += `<button class="st-row" data-page="${esc(p.path)}"><span class="st-row-main"><span class="st-row-title">🌐 ${esc(p.title)}</span></span></button>`;
+    html += `<button class="st-row" data-page="${esc(p.path)}"><span class="st-row-main"><span class="st-row-title">${icon("page")} ${esc(p.title)}</span></span></button>`;
   body.innerHTML = html || `<p class="st-note">Nothing found for “${esc(q)}”.</p>`;
 }
 
@@ -2588,7 +2590,7 @@ function renderChapter() {
   let html = `<div class="st-sub">${esc(c.subject)}${c.idPrefix ? ` · IDs <code>${esc(c.idPrefix)}-…</code>` : ""}</div>
     <div class="st-actions">
       ${c.note ? `<button class="open-btn" data-note="${esc(c.note)}" data-h="${esc(c.heading || "")}">${ICON.note} Read the note</button>` : ""}
-      ${c.pages.map((p) => `<button class="open-btn ghost" data-page="${esc(p)}">🌐 ${esc(p.split("/").pop()!.replace(/\.html$/, ""))}</button>`).join("")}
+      ${c.pages.map((p) => `<button class="open-btn ghost" data-page="${esc(p)}">${icon("page")} ${esc(p.split("/").pop()!.replace(/\.html$/, ""))}</button>`).join("")}
       <button class="open-btn ghost" data-upnext="${esc(c.key)}">${upIdx >= 0 ? "✓ In Up next" : "＋ Up next"}</button>
     </div>`;
   if (!c.tracks.length || !track) {
@@ -2666,7 +2668,7 @@ function openNote(ref: string, opts: { heading?: string; sid?: string; find?: st
   $("#study-note-test").textContent = `Test · ${nq}`;
   const np = problemsNote.get(n.path)?.length || 0;
   $("#study-note-practice").hidden = !np;
-  $("#study-note-practice").textContent = `💻 ${np} problem${np === 1 ? "" : "s"}`;
+  $("#study-note-practice").innerHTML = `${icon("code")} ${np} problem${np === 1 ? "" : "s"}`;
   show("note");
   paintFollow();
   requestAnimationFrame(() => {
@@ -2777,7 +2779,7 @@ function openPage(path: string) {
   if (p.big && !p.html) {
     void bigText(p.sha!).then((html) => {
       if (html) void showPageHtml(p, html);
-      else if (pageOpen === p.path) frame.srcdoc = "<p>This page is not on the device yet. Sync the notes (⚙).</p>";
+      else if (pageOpen === p.path) frame.srcdoc = "<p>This page is not on the device yet. Sync the notes (Settings).</p>";
     });
   } else void showPageHtml(p, p.html);
 }
@@ -3052,7 +3054,7 @@ function openVoiceSheet() {
     <div class="vc-now"><div class="vc-now-part">${esc(part?.title || now.chapter.title)}</div>
       <div class="st-row-sub">${esc(now.track.voice)} · ${esc(trackLabel(now.track))}${part?.id ? ` · <code>${esc(part.id)}</code>` : ""}</div></div>
     ${chips}
-    ${pending ? `<p class="vc-pending">Getting ${esc(pending.voice)} · ${esc(trackLabel(pending))} <span data-dl="${pending.id}"></span> — you keep listening, then it switches at the same part. <button class="linkish" data-act="voice-cancel">Cancel</button></p>` : ""}
+    ${pending ? `<p class="vc-pending">Getting ${esc(pending.voice)} · ${esc(trackLabel(pending))} <span data-dl="${pending.id}"></span>: you keep listening, then it switches at the same part. <button class="linkish" data-act="voice-cancel">Cancel</button></p>` : ""}
     <p class="st-note">You carry on at the same part. This chapter keeps your pick.${part?.id && chips.includes("data-lacks") ? " Faded chips have no part " + esc(part.id) + ": they start from the nearest place." : ""}</p>
     ${now.track.voice !== cfg.voice ? `<div class="st-actions"><button class="open-btn ghost" data-act="voice-all">Use ${esc(now.track.voice)} for all chapters</button></div>` : ""}`;
   $("#study-sheet").hidden = false;
@@ -3093,10 +3095,10 @@ async function switchTrack(c: Chapter, to: Track) {
   if (!wasPlaying) cmd("toggle");
   toast(
     r.how === "part"
-      ? `${to.voice} · ${trackLabel(to)} — same part`
+      ? `${to.voice} · ${trackLabel(to)}: same part`
       : r.how === "share"
-        ? `${to.voice} · ${trackLabel(to)} — about the same place`
-        : `${to.voice} · ${trackLabel(to)} — from the start (this part is not in it)`,
+        ? `${to.voice} · ${trackLabel(to)}: about the same place`
+        : `${to.voice} · ${trackLabel(to)}: from the start (this part is not in it)`,
   );
   refresh();
 }
@@ -3150,7 +3152,7 @@ function groupHtml(id: Group): string {
     <h3 class="set-h">Notes from git</h3>
     <input class="st-input" id="vault-repo" placeholder="owner/repository" value="${esc(vaultConf()?.repo || suggestedRepo()?.repo || "")}" autocomplete="off" spellcheck="false" aria-label="Repository">
     <input class="st-input" id="vault-branch" placeholder="branch" value="${esc(vaultConf()?.branch || "main")}" autocomplete="off" spellcheck="false" aria-label="Branch">
-    <input class="st-input" id="vault-token" type="password" placeholder="${vaultConf() ? "token saved — paste a new one to replace" : "GitHub token (Contents: read and write)"}" autocomplete="off" aria-label="GitHub token">
+    <input class="st-input" id="vault-token" type="password" placeholder="${vaultConf() ? "token saved. Paste a new one to replace it" : "GitHub token (Contents: read and write)"}" autocomplete="off" aria-label="GitHub token">
     <div class="st-actions">
       <button class="open-btn" data-act="vault-save">Save and sync</button>
       ${vaultConf() ? `<button class="open-btn ghost" data-act="vault-forget">Forget repository</button>` : ""}
@@ -3201,7 +3203,7 @@ function groupHtml(id: Group): string {
     <h3 class="set-h">Mac runner</h3>
     <p class="st-note">Java and Rust run on the Mac runner (same Wi-Fi). Start it with a token, see the practice README.</p>
     <input class="st-input" id="runner-url" placeholder="http://<Mac address>:8778" value="${esc(remoteConf()?.url || "")}" autocomplete="off" spellcheck="false" aria-label="Mac runner address">
-    <input class="st-input" id="runner-token" type="password" placeholder="${remoteConf() ? "token saved — paste a new one to replace" : "runner token"}" autocomplete="off" aria-label="Mac runner token">
+    <input class="st-input" id="runner-token" type="password" placeholder="${remoteConf() ? "token saved. Paste a new one to replace it" : "runner token"}" autocomplete="off" aria-label="Mac runner token">
     <div class="st-actions"><button class="open-btn ghost" data-act="runner-test">Save and test</button>${remoteConf() ? `<button class="open-btn ghost" data-act="runner-forget">Forget runner</button>` : ""}</div>`;
   return `
     <p class="st-note">Reader ${APP_VERSION}${isWebApp() ? ` · web app, build ${esc(BUILD_ID)}` : ""}</p>

@@ -16,13 +16,13 @@ export type SkipKind =
 
 export const SKIP_KINDS: { id: SkipKind; label: string; hint: string; group: string }[] = [
   { id: "beyond", label: "Beyond the book", hint: "🔍 Beyond the book boxes and sections", group: "Content" },
-  { id: "more", label: "More details", hint: "📚 More details — further reading", group: "Content" },
+  { id: "more", label: "More details", hint: "📚 More details: further reading", group: "Content" },
   { id: "thennow", label: "Then → now", hint: "🔗 links to recent times", group: "Content" },
   { id: "intro", label: "Introductions", hint: "the opening text of the note, a chapter and each Part", group: "Orientation" },
   { id: "overview", label: "What's in this chapter", hint: "Contents, layout boxes, at a glance, mind maps, maps of Articles", group: "Orientation" },
   { id: "sources", label: "Sources and resources", hint: "sources and links, resource maps, topper resources", group: "Orientation" },
-  { id: "mains", label: "Mains — how to write it", hint: "✍️ Mains boxes", group: "Exam" },
-  { id: "prelims", label: "Prelims — what they ask", hint: "🎯 Prelims boxes", group: "Exam" },
+  { id: "mains", label: "Mains: how to write it", hint: "✍️ Mains boxes", group: "Exam" },
+  { id: "prelims", label: "Prelims: what they ask", hint: "🎯 Prelims boxes", group: "Exam" },
   { id: "inshort", label: "In short", hint: "🧾 In short summaries", group: "Exam" },
   { id: "qa", label: "Questions and self-tests", hint: "self-tests, PYQ lists, MCQs, practice and current-affairs questions, flashcards", group: "Practice" },
   { id: "answers", label: "Answers (tap to see)", hint: "answers and model answers are blurred until you tap them", group: "Practice" },
@@ -129,7 +129,7 @@ export function markSkips(root: HTMLElement) {
       stack.push({ level, unit });
       for (const s of stack) s.unit?.els.push(el);
       if (level === 1 || h.lead) {
-        lead = { kind: "intro", title: level === 1 ? "Introduction" : `Introduction — ${text}`, els: [], open: false };
+        lead = { kind: "intro", title: level === 1 ? "Introduction" : `Introduction: ${text}`, els: [], open: false };
         units.push(lead);
       }
       continue;

@@ -405,7 +405,7 @@ export async function syncLibrary(
       ok: true,
       added,
       uploaded,
-      message: `Library synced — ${uploaded} up, ${added} down`,
+      message: `Library synced: ${uploaded} up, ${added} down`,
     };
   } catch (e: any) {
     return { ok: false, message: e?.message || "Library sync failed", added, uploaded };

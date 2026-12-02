@@ -9,14 +9,14 @@ let fails = 0;
 const ok = (c: boolean, m: string) => void (!c && (fails++, console.log("FAIL", m)));
 
 const files = execFileSync("git", ["-C", vault, "ls-files", "*.md"], { encoding: "utf8" }).trim().split("\n");
-const notes = files.map((p) => ({ path: p, title: p.split("/").pop()!.replace(/\.md$/, ""), text: readFileSync(`${vault}/${p}`, "utf8") }));
+const notes = files.filter((p) => !p.split("/").some((d) => d.startsWith("."))).map((p) => ({ path: p, title: p.split("/").pop()!.replace(/\.md$/, ""), text: readFileSync(`${vault}/${p}`, "utf8") }));
 const t0 = Date.now();
 const ix = buildIdIndex(notes);
 const ms = Date.now() - t0;
 
 // every 🔖 ID in the vault is in the index, once, and points to the note that defines it
 const defined = new Set<string>();
-for (const n of notes) for (const m of n.text.matchAll(/🔖[^\n`]*`([a-z]+\d+-\d+)`/g)) defined.add(m[1]);
+for (const n of notes) for (const m of n.text.matchAll(/^\s*(?:>\s*)*🔖\s*\*\*ID\s*`([a-z]+\d+-\d+)`/gm)) defined.add(m[1]);
 ok(defined.size > 200, `found ${defined.size} subtopic IDs`);
 for (const id of defined) ok(ix.byId.has(id), `indexed ${id}`);
 ok(ix.list.length === ix.byId.size, "no duplicates");

@@ -799,7 +799,7 @@ export function runQuery(
   }
 
   const cell = (v: any): string => {
-    if (v == null) return `<span class="dv-null">—</span>`;
+    if (v == null) return `<span class="dv-null">–</span>`;
     if (isLink(v)) return render.link(v);
     if (Array.isArray(v)) return v.length ? `<ul class="dv-list">${v.map((x) => `<li>${cell(x)}</li>`).join("")}</ul>` : "";
     if (typeof v === "boolean") return v ? "true" : "false";

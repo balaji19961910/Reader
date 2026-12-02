@@ -201,7 +201,7 @@ function render() {
     h += `<p class="qz-kicker">Which word is this?</p><p class="qz-q">${e(q.q)}</p>
       <form class="qz-word" data-qword><input class="st-input" id="qz-input" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Type the word" ${a ? `value="${e(a.given)}" disabled` : ""}>
       ${a ? "" : `<button class="open-btn" type="submit">Check</button>`}</form>
-      ${a ? verdict(a) + `<p class="qz-ans">Answer: <b>${e(q.answer)}</b></p>${a.right ? "" : `<button class="linkish" data-qfix>I was right — count it</button>`}` : `<button class="linkish" data-qgive>Show the answer</button>`}`;
+      ${a ? verdict(a) + `<p class="qz-ans">Answer: <b>${e(q.answer)}</b></p>${a.right ? "" : `<button class="linkish" data-qfix>I was right: count it</button>`}` : `<button class="linkish" data-qgive>Show the answer</button>`}`;
   } else if (q.kind === "match") {
     const P = q.pairs!;
     h += `<p class="qz-q">${e(q.q)}</p><ol class="qz-right" type="A">${matchOrder.map((k) => `<li>${e(P[k][1])}</li>`).join("")}</ol>

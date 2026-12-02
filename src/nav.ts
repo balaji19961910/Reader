@@ -60,6 +60,8 @@ export function goTab(t: Tab) {
 /** Reading a book: full screen, no tabs. */
 export function setReading(on: boolean) {
   document.body.classList.toggle("reading", on);
+  // the book reader sits under the sections: while it is covered, its buttons leave the Tab order (antislop R-32)
+  for (const id of ["toolbar", "reader", "statusbar"]) document.getElementById(id)?.toggleAttribute("inert", !on);
 }
 export const isReading = () => document.body.classList.contains("reading");
 

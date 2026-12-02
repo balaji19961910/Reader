@@ -20,7 +20,8 @@ export interface IdIndex {
   list: IdEntry[]; // in note order
 }
 
-const SUB_RE = /🔖[^\n`]*`([a-z]+\d+-\d+)`/;
+// a definition line starts with the bookmark and the bold ID; a line that only mentions an ID (docs, examples) does not
+const SUB_RE = /^\s*(?:>\s*)*🔖\s*\*\*ID\s*`([a-z]+\d+-\d+)`/;
 const TOPIC_RE = /^#\s+([A-Z])(\d{2})\b/m;
 
 export function buildIdIndex(notes: { path: string; title: string; text: string }[]): IdIndex {

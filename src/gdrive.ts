@@ -216,7 +216,7 @@ async function getAccessToken(): Promise<string> {
   }
   if (plat === "desktop") return desktopRefresh(googleClient(plat));
   if (plat === "android") return androidRefresh(googleClient(plat, androidVariant()));
-  throw new Error("Session expired — reconnect Google Drive");
+  throw new Error("Session expired. Reconnect Google Drive");
 }
 
 async function authFetch(url: string, init: RequestInit = {}): Promise<Response> {
@@ -240,7 +240,7 @@ async function authFetch(url: string, init: RequestInit = {}): Promise<Response>
   if (res.status === 401) {
     localStorage.removeItem(TOK);
     localStorage.removeItem(EXP);
-    throw new Error("Google Drive session expired — reconnect");
+    throw new Error("Google Drive session expired. Reconnect it");
   }
   // surface real failures (e.g. 403 = Drive API not enabled) instead of hanging
   if (res.status === 400 || res.status === 403 || res.status >= 500) {
@@ -551,7 +551,7 @@ export async function driveDownload(
     if (res.status === 401) localStorage.removeItem(TOK);
     throw new Error(
       res.status === 404 || res.status === 403
-        ? "Drive file not reachable — reconnect Drive to allow reading"
+        ? "Drive file not reachable. Reconnect Drive to allow reading"
         : `Drive error ${res.status}`,
     );
   }

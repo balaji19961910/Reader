@@ -56,6 +56,9 @@ let items: ShelfItem[] = (() => {
   }
 })();
 let busy: Promise<string> | null = null;
+let lastError = "";
+/** Whether a list is being read from Drive, and the last error (shown in the Library until the next success). */
+export const shelfState = () => ({ busy: !!busy, error: lastError });
 const listeners = new Set<() => void>();
 
 export const shelfItems = () => items;
@@ -119,6 +122,7 @@ export function rescanShelf(force = false): Promise<string> {
   if (!force && Date.now() - scannedAt < AGE) return Promise.resolve("");
   if (busy) return busy;
   busy = (async () => {
+    for (const f of listeners) f(); // the Library shows "Listing…"
     try {
       const next: ShelfItem[] = [];
       for (const f of folders) {
@@ -141,9 +145,14 @@ export function rescanShelf(force = false): Promise<string> {
       items = next;
       if (!same) changed();
       else localStorage.setItem(SCAN, JSON.stringify({ at: scannedAt, items }));
-      return `${next.length} book${next.length === 1 ? "" : "s"} in Drive → ${folders.map((f) => f.folder).join(", ")}.`;
+      lastError = "";
+      return `${next.length} book${next.length === 1 ? "" : "s"} in Drive: ${folders.map((f) => f.folder).join(", ")}.`;
+    } catch (e: any) {
+      lastError = /401|403|reconnect/i.test(String(e?.message || e)) ? "Google Drive needs to be reconnected (Settings → Sync)." : `Could not list your Drive libraries: ${e?.message || e}`;
+      throw e;
     } finally {
       busy = null;
+      for (const f of listeners) f();
     }
   })();
   return busy;

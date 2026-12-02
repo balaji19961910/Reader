@@ -1,8 +1,9 @@
 import { makeBook } from "./foliate-js/view.js"; // also registers <foliate-view>
+import { icon } from "./icons";
 import { KIND_ICON, devicesWith, elsewhere, onInventories } from "./devices";
 import { setBookImporter } from "./lan";
 import { undoable } from "./undo";
-import { addShelf, downloadShelfItem, isConfigShelf, onShelfChange, removeShelf, rescanShelf, shelfFolders, shelfItems } from "./driveShelf";
+import { addShelf, downloadShelfItem, isConfigShelf, onShelfChange, removeShelf, rescanShelf, shelfFolders, shelfItems, shelfState } from "./driveShelf";
 import { driveConnected as shelfDriveOn } from "./gdrive";
 import { addFolder, foldersAvailable, labelOf, localItems, localSources, onLocalChange, readAll, removeFolder, rescan } from "./localSources";
 import { Overlayer } from "./foliate-js/overlayer.js";
@@ -97,9 +98,9 @@ const THEME_COLORS: Record<Settings["theme"], { bg: string; color: string }> = {
   gray: { bg: "#dcdcdc", color: "#2c2c2c" }, // soft gray, low contrast
   dark: { bg: "#1e1e1e", color: "#cfcfcf" },
   nord: { bg: "#2e3440", color: "#d8dee9" }, // cool blue-gray dark
-  solarizeddark: { bg: "#002b36", color: "#93a1a1" },
+  solarizeddark: { bg: "#002b36", color: "#abb8b8" },
   black: { bg: "#000000", color: "#b8b8b8" }, // OLED
-  solarizedlight: { bg: "#fdf6e3", color: "#586e75" },
+  solarizedlight: { bg: "#fdf6e3", color: "#3d4f55" },
   mint: { bg: "#eef6f0", color: "#25332a" },
   rose: { bg: "#fbf1f2", color: "#4a3438" },
   dusk: { bg: "#26221e", color: "#e0d6c8" },
@@ -278,7 +279,7 @@ function buildTOC() {
       const a = document.createElement("button");
       a.className = "toc-item";
       a.style.paddingLeft = 12 + depth * 16 + "px";
-      a.textContent = item.label?.trim() || "—";
+      a.textContent = item.label?.trim() || "–";
       a.addEventListener("click", () => {
         if (item.href) view?.goTo(item.href).catch(() => {});
         closeOverlays();
@@ -1029,7 +1030,7 @@ function openBookLabel(): string {
     const m = view?.book?.metadata;
     const title = (m && formatLangMap(m.title)) || "";
     const author = (m && formatContributor(m.author)) || "";
-    if (title && author) return `“${title}” — ${author}`;
+    if (title && author) return `“${title}”, ${author}`;
     if (title) return `“${title}”`;
   } catch {
     /* ignore */
@@ -1058,7 +1059,7 @@ async function pickPreviewPassage(advance = false) {
   if (!text) {
     const c = HL_SAMPLES[((hlSampleIdx % HL_SAMPLES.length) + HL_SAMPLES.length) % HL_SAMPLES.length];
     text = c.text;
-    caption = `${c.genre} · “${c.title}” — ${c.author}`;
+    caption = `${c.genre} · “${c.title}”, ${c.author}`;
   }
   hlPreviewText = text;
   hlPreviewCaption = caption;
@@ -1103,7 +1104,7 @@ function syncHlEditor() {
 function openHlEditor(which: "word" | "sentence") {
   hlEditTarget = which;
   $("#hl-sheet-title").textContent =
-    which === "word" ? "Current word — highlight style" : "Current sentence — highlight style";
+    which === "word" ? "Current word: highlight style" : "Current sentence: highlight style";
   // default the preview source to the open book, else samples
   if (!view?.book) hlPreviewSrc = "sample";
   syncHlEditor();
@@ -1112,7 +1113,7 @@ function openHlEditor(which: "word" | "sentence") {
   if (!hlPreviewText) {
     const c = HL_SAMPLES[hlSampleIdx % HL_SAMPLES.length];
     hlPreviewText = c.text;
-    hlPreviewCaption = `${c.genre} · “${c.title}” — ${c.author}`;
+    hlPreviewCaption = `${c.genre} · “${c.title}”, ${c.author}`;
     renderHlPreviewParagraph();
     updateHlPreview();
   }
@@ -1705,7 +1706,7 @@ function trackLabel(i: number): string {
 function queueArt(cls: string): string {
   return audioCover
     ? `<img class="${cls}" src="${audioCover}" alt="" />`
-    : `<div class="${cls} q-art-ph">🎧</div>`;
+    : `<div class="${cls} q-art-ph">${icon("headphones")}</div>`;
 }
 
 function renderQueue() {
@@ -1818,7 +1819,7 @@ async function loadTrackDurations() {
       if (!blob) continue;
       trackDurations[i] = await readDuration(blob);
       const cell = document.querySelector(`#queue-list .q-row-dur[data-dur="${i}"]`);
-      if (cell) cell.textContent = trackDurations[i] != null ? fmtTime(trackDurations[i]!) : "—";
+      if (cell) cell.textContent = trackDurations[i] != null ? fmtTime(trackDurations[i]!) : "–";
     }
   } finally {
     durLoading = false;
@@ -2560,7 +2561,7 @@ function persistPosition(cfi: string, progress: number) {
 
 function updateProgressLabel(fraction: number) {
   progressLabel.textContent =
-    fraction > 0 ? Math.round(fraction * 100) + "%" : "—";
+    fraction > 0 ? Math.round(fraction * 100) + "%" : "–";
 }
 
 // ---------------------------------------------------------------------------
@@ -2808,13 +2809,32 @@ function childFolders(parent: string, allFolders: string[], books: BookRecord[])
   return [...kids].sort();
 }
 
+/** A card part that opens something: reachable with Tab, opened with Enter or Space, named for screen readers (antislop R-39). */
+function makeOpenable(el: HTMLElement, label: string, open: () => void) {
+  el.setAttribute("role", "button");
+  el.tabIndex = 0;
+  el.setAttribute("aria-label", label);
+  el.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      open();
+    }
+  });
+}
+/** A book without cover art: one solid book-cloth colour picked from its title (DESIGN.md → Palette). */
+const COVER_COLORS = ["#1f4e5f", "#6b2a30", "#2f4a2a", "#23395b", "#6b3d1f", "#4a4a4a", "#5a3a5e", "#7a5a12"];
+function coverStyle(title: string): string {
+  let h = 0;
+  for (const ch of title) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return `style="--cover:${COVER_COLORS[h % COVER_COLORS.length]}"`;
+}
 /** Where a book is: on this device, in Drive, on other devices (docs/SYNC-DESIGN.md §4). */
 function locationLine(b: { id: string; evicted?: boolean }): string {
   const parts: string[] = [];
-  parts.push(b.evicted ? `<span title="Freed up on this device; opens from Drive">☁ In Drive</span>` : `<span title="The file is on this device">✓ Here</span>`);
-  if (!b.evicted && isCloudSynced(b.id)) parts.push(`<span title="Also in the Drive book library">☁ Drive</span>`);
+  parts.push(b.evicted ? `<span title="Freed up on this device; opens from Drive">${icon("cloud")} In Drive</span>` : `<span title="The file is on this device">✓ Here</span>`);
+  if (!b.evicted && isCloudSynced(b.id)) parts.push(`<span title="Also in the Drive book library">${icon("cloud")} Drive</span>`);
   const inFolder = localItems().find((x) => x.id === b.id);
-  if (inFolder) parts.push(`<span title="${escapeHtml(inFolder.rel)}">📁 ${escapeHtml(labelOf(inFolder.source))}</span>`);
+  if (inFolder) parts.push(`<span title="${escapeHtml(inFolder.rel)}">${icon("folder")} ${escapeHtml(labelOf(inFolder.source))}</span>`);
   for (const d of devicesWith(b.id)) parts.push(`<span title="Also on ${escapeHtml(d.device)}">${KIND_ICON[d.kind]} ${escapeHtml(d.device)}</span>`);
   return parts.join(" · ");
 }
@@ -2834,7 +2854,7 @@ function renderElsewhere(localIds: Set<string>) {
     card.className = "book-card remote";
     const where = on.map((d) => `${KIND_ICON[d.kind]} ${escapeHtml(d.device)}`).join(", ");
     card.innerHTML = `
-      <div class="cover"><span>${escapeHtml(item.title)}</span><span class="remote-badge">${on.length === 1 ? `Only on ${escapeHtml(on[0].device)}` : "Other devices"}</span></div>
+      <div class="cover" ${coverStyle(item.title)}><span>${escapeHtml(item.title)}</span><span class="remote-badge">${on.length === 1 ? `Only on ${escapeHtml(on[0].device)}` : "Other devices"}</span></div>
       <div class="meta">
         <div class="t">${escapeHtml(item.title)}</div>
         <div class="a">${escapeHtml(item.type.toUpperCase())} · ${Math.max(1, Math.round(item.size / 1e6))} MB</div>
@@ -2870,7 +2890,7 @@ function renderFolders(localIds: Set<string>) {
   const bar = document.createElement("div");
   bar.className = "lf-bar";
   bar.innerHTML =
-    srcs.map((s) => `<span class="lf-chip">📁 ${escapeHtml(s.label)} <small>${localItems().filter((i) => i.source === s.id).length}</small><button class="lf-x" data-lf-rm="${escapeHtml(s.id)}" title="Stop showing this folder (files stay where they are)" aria-label="Remove folder ${escapeHtml(s.label)}">✕</button></span>`).join("") +
+    srcs.map((s) => `<span class="lf-chip">${icon("folder")} ${escapeHtml(s.label)} <small>${localItems().filter((i) => i.source === s.id).length}</small><button class="lf-x" data-lf-rm="${escapeHtml(s.id)}" title="Stop showing this folder (files stay where they are)" aria-label="Remove folder ${escapeHtml(s.label)}">✕</button></span>`).join("") +
     (srcs.length ? `<button class="open-btn ghost lf-btn" data-lf="rescan" title="List the folders again">↻ Rescan</button>` : "") +
     `<button class="open-btn ghost lf-btn" data-lf="add">＋ Add folder</button>`;
   bar.addEventListener("click", async (e) => {
@@ -2890,20 +2910,22 @@ function renderFolders(localIds: Set<string>) {
     const card = document.createElement("div");
     card.className = "book-card local";
     card.innerHTML = `
-      <div class="cover"><span>${escapeHtml(it.title)}</span></div>
+      <div class="cover" ${coverStyle(it.title)}><span>${escapeHtml(it.title)}</span></div>
       <div class="meta">
         <div class="t">${escapeHtml(it.title)}</div>
         <div class="a">${escapeHtml(it.type.toUpperCase())} · ${Math.max(1, Math.round(it.size / 1e6))} MB</div>
-        <div class="loc" title="${escapeHtml(it.rel)}">📁 ${escapeHtml(labelOf(it.source))} · not opened yet</div>
+        <div class="loc" title="${escapeHtml(it.rel)}">${icon("folder")} ${escapeHtml(labelOf(it.source))} · not opened yet</div>
       </div>`;
-    card.addEventListener("click", async () => {
+    const openLocal = async () => {
       showToast(`Opening ${it.fileName}…`);
       try {
         await importBytes(it.fileName, await readAll(it), true);
       } catch (err: any) {
         showToast(err?.message || String(err));
       }
-    });
+    };
+    card.addEventListener("click", () => void openLocal());
+    makeOpenable(card, `Open ${it.title}, from the folder ${labelOf(it.source)}`, () => void openLocal());
     const firstRemote = bookGrid.querySelector(".elsewhere-head");
     firstRemote ? bookGrid.insertBefore(card, firstRemote) : bookGrid.appendChild(card);
   }
@@ -2919,7 +2941,7 @@ function renderShelf(localIds: Set<string>) {
   const count = (f: string) => shelfItems().filter((i) => i.folder === f).length;
   bar.innerHTML =
     folders
-      .map((f) => `<span class="lf-chip" title="Google Drive → My Drive/${escapeHtml(f.folder)}">☁ ${escapeHtml(f.folder)} <small>${count(f.folder)}</small>${isConfigShelf(f.folder) ? "" : `<button class="lf-x" data-ds-rm="${escapeHtml(f.folder)}" title="Stop showing this Drive folder (the books stay in Drive)" aria-label="Remove library ${escapeHtml(f.folder)}">✕</button>`}</span>`)
+      .map((f) => `<span class="lf-chip" title="Google Drive → My Drive/${escapeHtml(f.folder)}">${icon("cloud")} ${escapeHtml(f.folder)} <small>${count(f.folder)}</small>${isConfigShelf(f.folder) ? "" : `<button class="lf-x" data-ds-rm="${escapeHtml(f.folder)}" title="Stop showing this Drive folder (the books stay in Drive)" aria-label="Remove library ${escapeHtml(f.folder)}">✕</button>`}</span>`)
       .join("") +
     (folders.length ? `<button class="open-btn ghost lf-btn" data-ds="rescan" title="List the Drive folders again">↻</button>` : "") +
     `<form class="ds-add" data-ds-form hidden><input class="ds-input" name="folder" placeholder="Folder in My Drive, e.g. Books/Novels" autocomplete="off" spellcheck="false" aria-label="Drive folder"><button class="open-btn lf-btn" type="submit">Add</button></form>` +
@@ -2956,24 +2978,37 @@ function renderShelf(localIds: Set<string>) {
   lfBar ? lfBar.after(bar) : bookGrid.prepend(bar);
   void rescanShelf().catch(() => {}); // at most every 10 minutes
   const extra = shelfItems().filter((i) => !localIds.has(i.id) && !localItems().some((l) => l.id === i.id));
+  const st = shelfState();
+  const firstRemote = bookGrid.querySelector(".elsewhere-head:not(.ds-head)");
+  const place = (n: Element) => (firstRemote ? bookGrid.insertBefore(n, firstRemote) : bookGrid.appendChild(n));
+  // the three states of the Drive list (antislop R-27): listing, failed, and listed
+  if (folders.length && (st.busy || st.error) && (st.error || !extra.length)) {
+    const note = document.createElement("div");
+    note.className = "elsewhere-head ds-head";
+    note.setAttribute("role", "status");
+    note.innerHTML = st.error
+      ? `<b>In Google Drive</b> <span>${escapeHtml(st.error)}</span> <button class="open-btn ghost lf-btn" data-ds-retry>Retry</button>`
+      : `<b>In Google Drive</b> <span>Listing the books in ${escapeHtml(folders.map((f) => f.folder).join(", "))}…</span>`;
+    note.querySelector("[data-ds-retry]")?.addEventListener("click", () => void rescanShelf(true).catch(() => {}));
+    place(note);
+  }
   if (!extra.length) return;
   const head = document.createElement("div");
   head.className = "elsewhere-head ds-head";
   head.innerHTML = `<b>In Google Drive</b> <span>${extra.length} book${extra.length === 1 ? "" : "s"} not opened on this device yet. Tap one to download it.</span>`;
-  const firstRemote = bookGrid.querySelector(".elsewhere-head:not(.ds-head)");
-  firstRemote ? bookGrid.insertBefore(head, firstRemote) : bookGrid.appendChild(head);
+  place(head);
   for (const it of extra) {
     const card = document.createElement("div");
     card.className = "book-card shelf";
     const sub = it.rel.includes("/") ? `${it.folder}/${it.rel.split("/").slice(0, -1).join("/")}` : it.folder;
     card.innerHTML = `
-      <div class="cover"><span>${escapeHtml(it.title)}</span></div>
+      <div class="cover" ${coverStyle(it.title)}><span>${escapeHtml(it.title)}</span></div>
       <div class="meta">
         <div class="t">${escapeHtml(it.title)}</div>
         <div class="a">${escapeHtml(it.type.toUpperCase())} · ${Math.max(1, Math.round(it.size / 1e6))} MB</div>
-        <div class="loc" title="My Drive/${escapeHtml(it.folder)}/${escapeHtml(it.rel)}">☁ ${escapeHtml(sub)}</div>
+        <div class="loc" title="My Drive/${escapeHtml(it.folder)}/${escapeHtml(it.rel)}">${icon("cloud")} ${escapeHtml(sub)}</div>
       </div>`;
-    card.addEventListener("click", async () => {
+    const openShelf = async () => {
       if (shelfOpening) return showToast(`Still downloading ${shelfOpening}…`);
       shelfOpening = it.title;
       try {
@@ -2985,7 +3020,9 @@ function renderShelf(localIds: Set<string>) {
       } finally {
         shelfOpening = "";
       }
-    });
+    };
+    card.addEventListener("click", () => void openShelf());
+    makeOpenable(card, `Download and open ${it.title}, from Google Drive ${sub}`, () => void openShelf());
     firstRemote ? bookGrid.insertBefore(card, firstRemote) : bookGrid.appendChild(card);
   }
 }
@@ -3021,12 +3058,14 @@ async function refreshLibrary() {
       <div class="folder-ico"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M10 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-2z"/></svg></div>
       <div class="folder-name">${escapeHtml(folderName(path))}</div>
       <div class="folder-count">${count} item${count === 1 ? "" : "s"}</div>
-      <button class="f-ren" title="Rename">✎</button>
-      <button class="f-del" title="Delete folder">🗑</button>`;
-    card.addEventListener("click", () => {
+      <button class="f-ren" title="Rename" aria-label="Rename folder ${escapeHtml(folderName(path))}"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg></button>
+      <button class="f-del" title="Delete folder" aria-label="Delete folder ${escapeHtml(folderName(path))}"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg></button>`;
+    const openFolder = () => {
       currentFolder = path;
       refreshLibrary();
-    });
+    };
+    card.addEventListener("click", openFolder);
+    makeOpenable(card.querySelector<HTMLElement>(".folder-name")!, `Open folder ${folderName(path)}`, openFolder);
     card.querySelector(".f-ren")!.addEventListener("click", (e) => {
       e.stopPropagation();
       void renameFolder(path);
@@ -3055,12 +3094,12 @@ async function refreshLibrary() {
     const card = document.createElement("div");
     card.className = "book-card";
     const cloudBadge = b.evicted
-      ? `<span class="cloud-badge" title="In the cloud — tap to download"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.99 5.99 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM14 13v4h-4v-4H7l5-5 5 5h-3z"/></svg></span>`
+      ? `<span class="cloud-badge" title="In the cloud. Tap to download"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.99 5.99 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM14 13v4h-4v-4H7l5-5 5 5h-3z"/></svg></span>`
       : "";
     card.innerHTML = `
-      <div class="cover">${
+      <div class="cover" ${coverStyle(b.title)}>${
         b.cover
-          ? `<img src="${b.cover}" alt="" />`
+          ? `<img src="${b.cover}" alt="" width="200" height="300" />`
           : `<span>${escapeHtml(b.title)}</span>`
       }${cloudBadge}</div>
       <div class="meta">
@@ -3069,10 +3108,11 @@ async function refreshLibrary() {
         <div class="loc">${locationLine(b)}</div>
         <div class="bar"><span style="width:${Math.round((b.progress ?? 0) * 100)}%"></span></div>
       </div>
-      <button class="info" title="Details"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z"/></svg></button>
-      <button class="cloud-toggle ${isCloudSynced(b.id) ? "on" : ""}" title="${isCloudSynced(b.id) ? "In cloud library — tap to remove" : "Add to cloud library"}"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.99 5.99 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z"/></svg></button>
-      <button class="del" title="Remove"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg></button>`;
+      <button class="info" title="Details" aria-label="Details of ${escapeHtml(b.title)}"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z"/></svg></button>
+      <button class="cloud-toggle ${isCloudSynced(b.id) ? "on" : ""}" title="${isCloudSynced(b.id) ? "In the cloud library. Tap to remove it" : "Add to the cloud library"}" aria-label="${isCloudSynced(b.id) ? "Remove from the cloud library" : "Add to the cloud library"}" aria-pressed="${isCloudSynced(b.id)}"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.99 5.99 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z"/></svg></button>
+      <button class="del" title="Remove" aria-label="Remove ${escapeHtml(b.title)}"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg></button>`;
     card.querySelector(".cover")!.addEventListener("click", () => openBook(b));
+    makeOpenable(card.querySelector<HTMLElement>(".cover")!, `Open ${b.title}`, () => void openBook(b));
     card.querySelector(".meta")!.addEventListener("click", () => openBook(b));
     card.querySelector(".info")!.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -3136,7 +3176,7 @@ async function toggleBookCloud(e: Event, b: BookRecord) {
   e.stopPropagation();
   const btn = e.currentTarget as HTMLButtonElement;
   if (!activeProvider()?.isConnected()) {
-    alert("Connect a cloud account first — Library → ⟳ Sync.");
+    alert("Connect a cloud account first: Library → ⟳ Sync.");
     return;
   }
   btn.classList.add("busy");
@@ -3163,7 +3203,7 @@ function updatePasteBtn() {
   const btn = $("#lib-paste");
   if (clip) {
     btn.hidden = false;
-    btn.textContent = clip.mode === "cut" ? "📁 Move here" : "📁 Copy here";
+    btn.innerHTML = `${icon("folder")} ${clip.mode === "cut" ? "Move here" : "Copy here"}`;
   } else {
     btn.hidden = true;
   }
@@ -3471,11 +3511,11 @@ function chaptersHtml(
     .map((c, i) => {
       const files = tracks.filter((_, t) => map[t] === i);
       const audio = files.length
-        ? `<span class="d-ch-sub">🎧 ${files.map((f) => escapeHtml(f)).join(", ")}</span>`
+        ? `<span class="d-ch-sub">${icon("headphones")} ${files.map((f) => escapeHtml(f)).join(", ")}</span>`
         : "";
       return `
       <button class="d-chapter" data-href="${escapeHtml(c.href || "")}" style="padding-left:${4 + c.depth * 16}px">
-        <span class="d-ch-title">${escapeHtml((c.label || "").trim() || "—")}</span>
+        <span class="d-ch-title">${escapeHtml((c.label || "").trim() || "–")}</span>
         <span class="d-ch-sub">p. ${c.startPage}–${c.endPage} · ${c.pages} page${
           c.pages > 1 ? "s" : ""
         }</span>
@@ -3495,8 +3535,8 @@ function renderDetails(
 ) {
   const title = formatLangMap(meta.title) || rec.title;
   const author = formatContributor(meta.author) || rec.author;
-  const lang = formatLangMap(meta.language) || "—";
-  const publisher = formatLangMap(meta.publisher) || "—";
+  const lang = formatLangMap(meta.language) || "–";
+  const publisher = formatLangMap(meta.publisher) || "–";
   const ext = (rec.fileName.split(".").pop() || "").toUpperCase();
   const size = (rec.data.byteLength / 1048576).toFixed(1) + " MB";
   const nChapters = stats.chapters.length;
@@ -3517,7 +3557,7 @@ function renderDetails(
 
   $("#details-body").innerHTML = `
     <div class="d-head">
-      <div class="d-cover">${
+      <div class="d-cover" ${coverStyle(title)}>${
         rec.cover ? `<img src="${rec.cover}" alt="" />` : escapeHtml(title)
       }</div>
       <div class="d-headmeta">
@@ -3527,7 +3567,7 @@ function renderDetails(
       </div>
     </div>
 
-    <button id="d-edit" class="open-btn ghost d-edit-btn">✎ Edit title / author</button>
+    <button id="d-edit" class="open-btn ghost d-edit-btn">${icon("edit")} Edit title / author</button>
 
     <div class="setting">
       <label for="d-folder">Folder</label>
@@ -3562,14 +3602,14 @@ function renderDetails(
     <h3 class="group mark-head">Cloud library</h3>
     <p class="d-note">${
       isCloudSynced(rec.id)
-        ? "Kept in your cloud library — synced across your devices."
+        ? "Kept in your cloud library and synced across your devices."
         : "Not in the cloud. Add it to sync this book across your devices."
     }</p>
     <div class="d-audio-actions">
       ${
         isCloudSynced(rec.id)
           ? `<button id="d-cloud-remove" class="open-btn danger">Remove from cloud</button>`
-          : `<button id="d-cloud-add" class="open-btn">☁ Add to cloud library</button>`
+          : `<button id="d-cloud-add" class="open-btn">${icon("cloud")} Add to cloud library</button>`
       }
     </div>
 
@@ -3666,7 +3706,7 @@ async function saveMeta(rec: BookRecord, title: string, author: string, isEpub: 
       rec.data = editEpubMetadata(rec.data, title, author);
     } catch (e) {
       console.error(e);
-      alert("Couldn't write into the EPUB file — saved in the app only.");
+      alert("Couldn't write into the EPUB file. Saved in the app only.");
     }
   }
   await saveBook(rec);
@@ -3735,7 +3775,7 @@ function renderMapper(
         // indent nested chapters with figure spaces so the hierarchy reads in a <select>
         const indent = "  ".repeat(c.depth);
         return `<option value="${i}" ${i === sel ? "selected" : ""}>${indent}${i + 1}. ${escapeHtml(
-          (c.label || "").trim() || "—",
+          (c.label || "").trim() || "–",
         )}</option>`;
       })
       .join("");
@@ -3776,7 +3816,7 @@ function renderMapper(
     </div>
     <div class="map-head-row">
       <span class="map-head">🎵 Audio file</span>
-      <span class="map-head">📖 Book chapter</span>
+      <span class="map-head">${icon("book")} Book chapter</span>
     </div>
     <div class="map-list">${rows}</div>
     <details class="map-targets">
@@ -3914,7 +3954,7 @@ function openHelp() {
   const notesList = RELEASE_NOTES.map((n) => `<li>${n}</li>`).join("");
 
   $("#help-body").innerHTML = `
-    <p class="help-intro">Reader is a private, offline reader for ebooks, audiobooks, and any text or code file. Nothing you read leaves your device — there are no ads and no tracking. Here's everything it can do.</p>
+    <p class="help-intro">Reader is a private, offline reader for ebooks, audiobooks, and any text or code file. Nothing you read leaves your device: there are no ads and no tracking. Here's everything it can do.</p>
 
     <section class="help-sec whatsnew">
       <h3 class="help-h">🆕 Version ${APP_VERSION} <span class="help-build">· ${APP_BUILD_DATE}</span></h3>
@@ -3922,8 +3962,8 @@ function openHelp() {
     </section>
 
     ${section("Your library", "📚", [
-      "<b>Add files</b> — tap <i>+ Open book</i>. When you open a file you can <b>Add it to the library</b> or just <b>View once</b> (without saving). Pick several files at once to import them together.",
-      "<b>Folders</b> — tap <i>＋ New folder</i> to organise your library. Open a folder to go in; use the <b>breadcrumb</b> to come back; rename (✎) or delete (🗑) from a folder's corner. New files land in the folder you're viewing.",
+      "<b>Add files</b>: tap <i>+ Open book</i>. When you open a file you can <b>Add it to the library</b> or just <b>View once</b> (without saving). Pick several files at once to import them together.",
+      "<b>Folders</b>: tap <i>＋ New folder</i> to organise your library. Open a folder to go in; use the <b>breadcrumb</b> to come back; rename or delete it with the pencil and bin in its corner. New files land in the folder you're viewing.",
       "Move a book between folders from its <b>details</b> page (the <i>Folder</i> dropdown).",
       "Books are sorted <b>most recently opened first</b>. Tap to open; tap <b>ⓘ</b> for the details page.",
       isAndroid && "Open a file from another app (Files, Drive) with <i>Open with → Reader</i>.",
@@ -3933,39 +3973,39 @@ function openHelp() {
     ${section("Formats", "🗂️", [
       "<b>Books</b> open in the reader: <b>EPUB, MOBI, AZW3, FB2, CBZ</b> (comics), <b>PDF</b>.",
       "<b>Text &amp; code</b> open in a built-in viewer: <b>TXT, Markdown, HTML, XML, JSON</b> and source files for ~50 languages (JS/TS, Python, Java, C/C++, Rust, Go, CSS, YAML, SQL…).",
-      "In the viewer, <b>Markdown</b> and <b>HTML</b> have a <b>Rendered ↔ Source</b> toggle. Source is a real editor — <b>edit and Save</b> back to the library (or download a one-time file).",
+      "In the viewer, <b>Markdown</b> and <b>HTML</b> have a <b>Rendered ↔ Source</b> toggle. Source is a real editor: <b>edit and Save</b> back to the library (or download a one-time file).",
     ])}
 
-    ${section("Reading", "📖", [
-      "<b>Turn pages</b> — tap the right/left edge, swipe, or use the arrow keys / space bar.",
+    ${section("Reading", icon("book"), [
+      "<b>Turn pages</b>: tap the right/left edge, swipe, or use the arrow keys / space bar.",
       "Choose <b>Scroll</b> or <b>Page</b> layout in Settings → Display.",
       "Your position is saved automatically and shown on the cover's progress ring.",
-      isAndroid && "<b>Volume buttons</b> can turn pages — toggle in Settings → Reading aids.",
-      isDesktop && "<b>Media keys</b> (◀◀ / ▶▶) can turn pages — toggle in Settings → Reading aids.",
+      isAndroid && "<b>Volume buttons</b> can turn pages: toggle in Settings → Reading aids.",
+      isDesktop && "<b>Media keys</b> (◀◀ / ▶▶) can turn pages: toggle in Settings → Reading aids.",
       "<b>Immersive mode</b> auto-hides the bars; tap the middle to bring them back, or enable <i>Always show header</i>.",
     ])}
 
     ${section("Appearance", "🎨", [
-      "<b>Themes</b> — light, sepia and dark palettes; each has its own multi-colour progress/scroll accents.",
-      "<b>Fonts</b> — bundled reader faces (Literata, Bitter, Lora, Merriweather, Atkinson, OpenDyslexic…) or your system font.",
+      "<b>Themes</b>: 14 light and dark palettes, from white and paper to black; progress bars use the theme's accent colour.",
+      "<b>Fonts</b>: bundled reader faces (Literata, Bitter, Lora, Merriweather, Atkinson, OpenDyslexic…) or your system font.",
       "Adjust <b>font size, line spacing, alignment, hyphenation</b> and independent <b>top/bottom/left/right margins</b>.",
     ])}
 
     ${section("Find your place", "🔍", [
       "<b>Contents</b> lists every chapter, including chapters nested inside parts.",
       "<b>Search</b> the current chapter or the whole book; tap a result to jump.",
-      "<b>Go to page</b> — type a page number in the search panel.",
-      "<b>Bookmarks</b> and <b>highlights &amp; notes</b> — select text to highlight in a colour, add a note, or copy.",
+      "<b>Go to page</b>: type a page number in the search panel.",
+      "<b>Bookmarks</b> and <b>highlights &amp; notes</b>: select text to highlight in a colour, add a note, or copy.",
     ])}
 
-    ${section("Listen — Text to speech", "🔊", [
+    ${section("Listen: Text to speech", icon("speaker"), [
       "Tap <b>▶ → Text-to-speech</b> to have the book read aloud, with auto-scroll.",
-      "Turn on <b>word highlight</b>, <b>sentence highlight</b>, or <b>both</b> (Settings → Read aloud). Tap <b>⚙</b> to fully style each — colour &amp; opacity, underline style/thickness, strike-through, font style and weight, with a live preview.",
+      "Turn on <b>word highlight</b>, <b>sentence highlight</b>, or <b>both</b> (Settings → Read aloud). Tap the <b>gear</b> to fully style each: colour &amp; opacity, underline style/thickness, strike-through, font style and weight, with a live preview.",
       "Pick a <b>voice</b> and a <b>speed</b>. The TTS player is one simple bar: −10s · play · stop · +10s · speed.",
       isAndroid && "Android uses the device's built-in TTS engine, so it works offline.",
     ])}
 
-    ${section("Listen — Audiobooks", "🎧", [
+    ${section("Listen: Audiobooks", icon("headphones"), [
       "Tap <b>▶ → Audiobook</b>. Add one as a <b>folder</b> or as <b>individual files</b> (non-audio files are ignored).",
       "On <b>details → Map audio ↔ chapters</b>: reorder files with ▲▼, pin some to chapters, tick the target chapters and <b>Auto-fill</b> the rest in order. One file can span several chapters; several files can share one.",
       "A <b>queue strip</b> shows the files (current centred); the <b>⋮ more</b> sheet has <b>repeat</b> (off / one / all), <b>prev / stop / next</b>, speed, and <b>“resume each file where I left off”</b>.",
@@ -3979,11 +4019,11 @@ function openHelp() {
       "<b>Auto-advance</b> (Settings → Reading aids) keeps playback flowing into the next chapter; turn it off to stop at each chapter's end.",
     ])}
 
-    ${section("Sync & backup", "☁️", [
+    ${section("Sync & backup", icon("cloud"), [
       "Open <b>⟳ Sync</b> in the Library to connect <b>Google Drive</b>. Then <b>Sync now</b> moves your reading progress and the whole library.",
-      "<b>Progress</b> (position, bookmarks, audio position) merges by <b>furthest progress</b> — read to page 20 on one device and it wins over page 12 on another. <b>Themes &amp; settings stay per-device.</b>",
+      "<b>Progress</b> (position, bookmarks, audio position) merges by <b>furthest progress</b>: read to page 20 on one device and it wins over page 12 on another. <b>Themes &amp; settings stay per-device.</b>",
       "<b>Choose what to sync</b>: each book's details page has <b>Add to / Remove from cloud library</b>. Synced books are stored as their <b>original files in your folder structure</b>, mirrored inside the Drive <i>Reader</i> folder.",
-      "<b>Backup file</b> — Export/Import a portable copy of your progress without the cloud.",
+      "<b>Backup file</b>: Export/Import a portable copy of your progress without the cloud.",
     ])}
 
     ${section("Book details", "ⓘ", [
@@ -4014,7 +4054,7 @@ function openHelp() {
     }
     ${
       isWeb
-        ? section("Running in a browser", "🌐", [
+        ? section("Running in a browser", icon("page"), [
             "Stored locally in your browser; clearing site data removes the library. Use the desktop or Android app for floating window, file associations and native TTS.",
           ])
         : ""
@@ -4024,7 +4064,7 @@ function openHelp() {
       "Turn on <b>both word + sentence highlight</b> for easy reading-along.",
       "Use <b>folders</b> + selective cloud sync to keep big audiobooks on just the devices you want them.",
       "Long books feel faster in <b>Page</b> layout; reference reads are easier in <b>Scroll</b>.",
-      "Everything here is optional and toggleable — set it once and it's remembered.",
+      "Everything here is optional and toggleable: set it once and it's remembered.",
     ])}
 
     <p class="help-foot">Reader ${APP_VERSION}${isWebApp() ? ` · web ${BUILD_ID}` : ""} · Private by design · no ads · no tracking · works offline.</p>
@@ -4716,7 +4756,7 @@ function wireSync() {
     const prov = allProviders().find((p) => p.id === id);
     if (!prov || !prov.isConfigured()) {
       setSyncStatus(
-        "Cloud sign-in isn't set up yet — add the OAuth client id for " +
+        "Cloud sign-in isn't set up yet. Add the OAuth client id for " +
           (id === "gdrive" ? "Google Drive" : "OneDrive") +
           " (see Sync setup docs).",
       );

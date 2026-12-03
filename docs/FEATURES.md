@@ -299,3 +299,12 @@ reading positions, bookmarks, highlights, review schedules and settings stay on 
 - Parts are found by box titles and headings the vault already uses, so no note needs special marks. Logic: `src/noteSkip.ts`.
   Tests on the real vault: `node --experimental-strip-types scripts/test-note-skip.mts` (514 notes, 4,112 boxes, 4,921 headings: every known title lands in its kind, and no essentials box or subtopic heading is ever skipped).
 
+## Earlier IDs (3 Dec 2026)
+
+- UPSC chapters became syllabus topics, so subtopics got topic IDs (`polt3-06` = Polity topic 3, subtopic 6). Each 🔖 line keeps
+  the old ID: "🔖 **ID `polt3-06`** · earlier `pol4-06` · …".
+- **ID search** finds either name. A topic or subject query lists a subtopic once, under its current ID. Logic: `src/idIndex.ts`;
+  tests: `node --experimental-strip-types scripts/test-id-index.mts` (aliases, a moved subtopic, loose typing of `polt3 2`).
+- **Old audio still lands right:** the audiobooks' part marks use the earlier IDs. A part whose subtopic moved to another note
+  (Anthropology units 1.2 and 1.3) opens that note, and Follow audio follows into it.
+

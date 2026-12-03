@@ -61,7 +61,7 @@ export function calloutKind(title: string, type = ""): SkipKind | null {
   // boxes titled "… at a glance" inside a subtopic are study tables, so only layout and contents boxes count here
   if (/\bis laid out\b|\bin this chapter\b|\bwhat'?s in (this|the) (chapter|book|note)\b|^contents\b|^read in this order\b|^how to use this\b/.test(t))
     return "overview";
-  if (/\bresource map\b|^where to look\b|\bsources used\b|^saved in this vault\b|^topper resources\b|^sources( and links)?$/.test(t)) return "sources";
+  if (/\bresource map\b|^where to look\b|\bsources used\b|^saved in this vault\b|^topper resources\b|^sources( and links)?$|^sources for this topic\b/.test(t)) return "sources";
   if (type.toLowerCase() === "check" || /self-test|\bquestions\b|\bmcqs?\b|\bquiz\b|\bpyqs?\b|inference sets|fact traps|test yourself/.test(t))
     return "qa";
   return null;

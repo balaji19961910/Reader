@@ -26,6 +26,15 @@ ok(!!e && e.path.endsWith("Salient and Borrowed Features of the Constitution.md"
 ok(ix.byId.get("ant1-03")?.title.includes("Holism") === true, "ant1-03 → Holism");
 ok(ix.byId.get("c05")?.kind === "topic" && ix.byId.get("p11")?.kind === "topic", "FAANG topic IDs c05, p11");
 
+// earlier IDs (chapters became syllabus topics, 3 Dec 2026): the old ID finds the same subtopic as the new one
+const nw = ix.byId.get("polt3-02"), old = ix.byId.get("pol4-02");
+ok(!!nw && !!old && nw.path === old.path && nw.title === old.title && old.alias === "polt3-02", "pol4-02 is an earlier name of polt3-02");
+const moved = ix.byId.get("ant1-19");
+ok(!!moved && moved.path.endsWith("Anthropology and Other Disciplines.md") && moved.alias === "antt2-02", `ant1-19 moved to unit 1.2 → ${moved?.path}`);
+ok(findIds(ix, "polt3").length === 24 && findIds(ix, "pol4").length === 24, "a topic and its earlier chapter list 24 subtopics each");
+ok(findIds(ix, "pol").filter((x) => x.title === nw?.title).length === 1, "a subject query lists a subtopic once, not under both IDs");
+ok(findIds(ix, "polt3 2")[0]?.id === "polt3-02", "loose typing of a topic ID");
+
 // the loose ways to type an ID
 for (const q of ["pol4-02", "POL4-02", "pol4 2", "pol4-2", " Pol4 - 02 ", "pol4.02"]) ok(findIds(ix, q)[0]?.id === "pol4-02", `"${q}" → pol4-02`);
 for (const q of ["C05", "c5", "c-5"]) ok(findIds(ix, q)[0]?.id === "c05", `"${q}" → c05`);

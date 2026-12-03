@@ -1514,7 +1514,11 @@ function decorate(root: HTMLElement, path: string) {
     const t = code.textContent || "";
     if (!/^[a-z]+\d+-\d+$/.test(t)) continue;
     const block = code.closest("p,li,div");
-    if (block?.textContent?.includes("🔖")) (block as HTMLElement).dataset.sid = t;
+    // a subtopic may carry its topic ID and an earlier one ("earlier `pol4-06`"): keep both, space-separated
+    if (block?.textContent?.includes("🔖")) {
+      const b = block as HTMLElement;
+      b.dataset.sid = b.dataset.sid ? `${b.dataset.sid} ${t}` : t;
+    }
   }
   prepareMermaid(root);
   for (const code of root.querySelectorAll<HTMLElement>("pre > code.language-dataview")) {
@@ -1571,7 +1575,7 @@ function findHeading(root: HTMLElement, heading: string): HTMLElement | null {
 
 // The heading above a subtopic-ID line (so the whole subtopic is in view).
 function findSubtopic(root: HTMLElement, sid: string): HTMLElement | null {
-  const line = root.querySelector<HTMLElement>(`[data-sid="${sid}"]`);
+  const line = root.querySelector<HTMLElement>(`[data-sid~="${sid}"]`);
   if (!line) return null;
   let el: Element | null = line;
   while (el && !/^H[1-6]$/.test(el.tagName)) el = el.previousElementSibling;
@@ -3040,6 +3044,11 @@ function openNote(ref: string, opts: { heading?: string; sid?: string; find?: st
   requestAnimationFrame(() => {
     let target: HTMLElement | null = null;
     if (opts.sid) target = findSubtopic(body, opts.sid);
+    // the subtopic moved to another note (chapters became syllabus topics, 3 Dec 2026): open it there
+    if (!target && opts.sid) {
+      const e = ids().byId.get(opts.sid);
+      if (e && e.path !== n.path) return openNote(e.path, { sid: opts.sid });
+    }
     if (!target && opts.heading) target = findHeading(body, opts.heading);
     if (!target && opts.find) target = findText(body, opts.find);
     target = revealFor(body, target); // a skipped part opens when you go to something inside it
@@ -3068,10 +3077,11 @@ function flash(el: HTMLElement) {
 let lastFollowed = "";
 function followAudio() {
   if (!follow || !now || !noteOpen || stack[stack.length - 1] !== "note") return;
-  if (now.chapter.note !== noteOpen.path) return;
   const i = markAt(now.track, now.pos);
   const sid = i >= 0 ? now.track.marks[i].id : undefined;
   if (!sid || sid === lastFollowed) return;
+  // the chapter's note, or a note that a part of it moved to
+  if (now.chapter.note !== noteOpen.path && !findSubtopic($("#study-note-body"), sid)) return;
   lastFollowed = sid;
   const el = revealFor($("#study-note-body"), findSubtopic($("#study-note-body"), sid));
   if (el) {

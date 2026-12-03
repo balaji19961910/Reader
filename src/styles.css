@@ -2574,3 +2574,26 @@ span.sk-ans { display: inline; }
 .ne-path { flex: 1 1 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-sm);
   color: color-mix(in srgb, currentColor calc(var(--o-muted) * 100%), transparent); }
 #study-note-edit[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 12%, transparent); border-color: var(--accent); color: var(--accent-text); }
+
+/* ---- Review → Odds: each part's exam odds beside how well you know it (examOdds.ts). Two quantities, two colours:
+   odds = the warning ink, you = the accent ink (the same as every progress bar) ---- */
+.od-list { display: flex; flex-direction: column; }
+.od-row { display: grid; grid-template-columns: 1fr auto; gap: var(--sp-2) var(--sp-3); align-items: center; padding: var(--sp-3) 0; border-bottom: 1px solid var(--tint-3); }
+.od-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.od-title { font-weight: var(--fw-semi); font-size: var(--fs-base); }
+.od-sub, .od-nums, .od-you-line { font-size: var(--fs-sm); color: color-mix(in srgb, currentColor calc(var(--o-muted) * 100%), transparent); overflow-wrap: anywhere; }
+.od-meter { display: grid; grid-template-columns: 2.6em 1fr 2.6em 4.2em; align-items: center; gap: var(--sp-2); font-size: var(--fs-sm); max-width: 360px; margin-top: 2px; }
+.od-meter b { text-align: right; font-variant-numeric: tabular-nums; }
+.od-label, .od-lvl { color: color-mix(in srgb, currentColor calc(var(--o-muted) * 100%), transparent); }
+.od-bar { display: block; height: 6px; border-radius: 3px; background: var(--tint-4); overflow: hidden; }
+.od-bar span { display: block; height: 100%; }
+.od-odds span { background: var(--warn-text); }
+.od-you span { background: var(--seek-fill); }
+.od-acts { display: flex; gap: var(--sp-2); }
+.od-acts .open-btn { min-height: var(--hit); }
+.od-select { max-width: 360px; min-height: var(--hit); }
+.od-more { margin: var(--sp-3) 0; min-height: var(--hit); }
+@media (max-width: 520px) {
+  .od-row { grid-template-columns: 1fr; }
+  .od-acts .open-btn { flex: 1; }
+}

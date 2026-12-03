@@ -57,7 +57,8 @@ import { LOCAL_LANGS, remoteInfo, runLocal, runRemote, warmPython, type Drivers,
 import { destroyEditor, editorCode, hasEditor, mountEditor, setEditorCode } from "./practiceEditor";
 import { undoable } from "./undo";
 import { parseQuestions, type Question } from "./questions";
-import { applySync as applyTestSync, initTests, setAreaNames, localDrafts, onTestClick, ownResults, onTestInput, onTestKey, onTestSubmit, renderTestHome, testNote } from "./testView";
+import { applySync as applyTestSync, initTests, setAreaNames, localDrafts, onTestClick, ownResults, onTestInput, onTestKey, onTestSubmit, renderTestHome, results as testResults, startTest, subjectOf, testNote } from "./testView";
+import { knownOf, level, parseOdds, priority, rollUp, type Odds, type OddsChapter, type OddsUnit } from "./examOdds";
 import { DIFF_CLASS, LANG_EXT, LANG_NAME, problemsByNote, problemsFrom, show as showValue, signatureText, type Problem } from "./practice";
 import { cleanDevice, deviceName, fingerprint, localTicks, mergeTicks, parseProgress, renderProgress, setDeviceName, setTick, type ProgressData } from "./progress";
 import {
@@ -610,11 +611,178 @@ function indexLibrary(l: Library) {
   problemsNote = tp ? problemsByNote(problems, l.notes.map((n) => n.path), tp.folderPattern, tp.notes) : new Map();
   cards = l.notes.flatMap((n) => parseCards(n.path, n.text));
   questionsCache = null;
+  oddsCache = null;
   idsCache = null;
   cardsByNote.clear();
   for (const c of cards) (cardsByNote.get(c.note) || cardsByNote.set(c.note, []).get(c.note)!).push(c);
 }
 let cards: Card[] = [];
+// ---- exam odds (examOdds.ts): the notes' 📈 lines beside your test results, in Review → Odds and on Today ----
+let oddsCache: OddsChapter[] | null = null;
+const oddsAll = () => (oddsCache ||= (lib?.notes || []).map((n) => parseOdds(n.path, n.title, n.text)).filter((c): c is OddsChapter => !!c));
+const noteAreaOf = (path: string) => lib?.notes.find((n) => n.path === path)?.area || "";
+/** The chapters with odds, in the area chips' filter (All, UPSC …). */
+const oddsChapters = () => oddsAll().filter((c) => !area || noteAreaOf(c.note) === area);
+type OddsLevel = "sub" | "chapter" | "subject";
+type OddsSort = "next" | "o" | "c" | "pm" | "ca";
+const ODDS_VIEW = "odds:view";
+const oddsView = (() => {
+  try {
+    return { level: "sub" as OddsLevel, sort: "next" as OddsSort, subject: "", ...JSON.parse(localStorage.getItem(ODDS_VIEW) || "{}"), shown: 25 };
+  } catch {
+    return { level: "sub" as OddsLevel, sort: "next" as OddsSort, subject: "", shown: 25 };
+  }
+})();
+const saveOddsView = () => {
+  try {
+    localStorage.setItem(ODDS_VIEW, JSON.stringify({ level: oddsView.level, sort: oddsView.sort, subject: oddsView.subject }));
+  } catch {
+    /* private mode */
+  }
+};
+interface OddsRow {
+  key: string; // "sid:polt4-01" · "note:<path>" · "subject:<name>"
+  title: string;
+  sub: string;
+  subject: string;
+  odds: Odds;
+  qids: string[];
+  note?: string;
+  sid?: string;
+}
+function questionIdsFor(u: { sid?: string; note: string }): string[] {
+  return allQuestions().filter((q) => (u.sid ? q.sid === u.sid : q.note === u.note)).map((q) => q.id);
+}
+function oddsRows(lv: OddsLevel, everyArea = false): OddsRow[] {
+  const ch = everyArea ? oddsAll() : oddsChapters();
+  if (lv === "sub")
+    return ch.flatMap((c) =>
+      (c.units.length ? c.units : [{ sid: "", note: c.note, heading: c.title, odds: c.odds } as OddsUnit]).map((u) => ({
+        key: u.sid ? `sid:${u.sid}` : `note:${u.note}`,
+        title: u.heading.replace(/^[A-Z]?\d+\.\s*/, ""),
+        sub: `${c.title}${u.sid ? ` · ${u.sid}` : ""}`,
+        subject: subjectOf(c.note),
+        odds: u.odds,
+        qids: questionIdsFor(u),
+        note: c.note,
+        sid: u.sid || undefined,
+      })),
+    );
+  const chapters = ch.map((c) => ({ key: `note:${c.note}`, title: c.title, sub: `${subjectOf(c.note)} · ${c.units.length || 1} subtopic${c.units.length === 1 ? "" : "s"}`, subject: subjectOf(c.note), odds: c.odds, qids: questionIdsFor({ note: c.note }), note: c.note }));
+  if (lv === "chapter") return chapters;
+  const by = new Map<string, OddsRow[]>();
+  for (const r of chapters) (by.get(r.subject) || by.set(r.subject, []).get(r.subject)!).push(r);
+  return [...by].map(([s, rs]) => ({ key: `subject:${s}`, title: s, sub: `${rs.length} chapter${rs.length === 1 ? "" : "s"} with odds`, subject: s, odds: rollUp(rs.map((r) => r.odds)), qids: rs.flatMap((r) => r.qids) }));
+}
+function sortOdds(rows: OddsRow[], by: OddsSort) {
+  const k = (r: OddsRow) => (by === "next" ? priority(r.odds.o, knownOf(r.qids, testResults).known) : r.odds[by]);
+  return rows.map((r) => [k(r), r] as const).sort((a, b) => b[0] - a[0] || b[1].odds.o - a[1].odds.o).map(([, r]) => r);
+}
+function youLine(qids: string[]): string {
+  const k = knownOf(qids, testResults);
+  if (!k.total) return "No questions for it yet";
+  if (!k.answered) return `Not tested yet · ${k.total} question${k.total === 1 ? "" : "s"}`;
+  return `You: ${k.right} of ${k.total} right · ${Math.round(k.known * 100)}%${k.answered < k.total ? ` · ${k.total - k.answered} not tried` : ""}`;
+}
+/** "from Prelims 2011, 2014, 2015 · Mains 2013 · 3 dated news items" → "Prelims 3 years · Mains 1 year · 3 news items". */
+function shortFrom(f: string): string {
+  return f
+    .replace(/^from\s+/, "")
+    .split("·")
+    .map((part) => {
+      const p = part.trim();
+      const ys = p.match(/\b(19|20)\d{2}\b/g);
+      const m = p.match(/^(Prelims|Mains)\b/);
+      return m && ys ? `${m[1]} ${ys.length} year${ys.length === 1 ? "" : "s"} (last ${ys.sort().pop()})` : p.replace("dated news items", "news items").replace("dated news item", "news item");
+    })
+    .join(" · ");
+}
+function oddsRowHtml(r: OddsRow): string {
+  const k = knownOf(r.qids, testResults);
+  const read = r.note ? `<button class="open-btn ghost" data-note="${esc(r.note)}"${r.sid ? ` data-sid="${esc(r.sid)}"` : ""}>Read</button>` : `<button class="open-btn ghost" data-odds="subj" data-v="${esc(r.subject)}">Subtopics</button>`;
+  const test = r.qids.length ? `<button class="open-btn" data-odds="test" data-v="${esc(r.key)}">Test</button>` : "";
+  return `<div class="od-row">
+    <div class="od-main">
+      <span class="od-title">${esc(r.title)}</span>
+      <span class="od-sub">${esc(r.sub)}</span>
+      <span class="od-meter"><span class="od-label">Odds</span><span class="od-bar od-odds"><span style="width:${r.odds.o}%"></span></span><b>${r.odds.o}</b><span class="od-lvl">${level(r.odds.o)}</span></span>
+      <span class="od-meter"><span class="od-label">You</span><span class="od-bar od-you"><span style="width:${Math.round(k.known * 100)}%"></span></span><b>${k.answered ? Math.round(k.known * 100) + "%" : "–"}</b><span class="od-lvl"></span></span>
+      <span class="od-nums">PYQ cycle ${r.odds.c} · Prelims↔Mains ${r.odds.pm} · Current affairs ${r.odds.ca}</span>
+      <span class="od-you-line">${esc(youLine(r.qids))}${r.odds.from ? ` · <span class="od-from" title="${esc(r.odds.from)}">${esc(shortFrom(r.odds.from))}</span>` : ""}</span>
+    </div>
+    <div class="od-acts">${read}${test}</div>
+  </div>`;
+}
+function renderOdds(body: HTMLElement) {
+  const ch = oddsChapters();
+  if (!ch.length) {
+    body.innerHTML = `<p class="st-note">No exam odds in these notes yet. The vault's <code>upsc_scores.py</code> writes a 📈 line under each UPSC subtopic; they show here after the next sync.</p>`;
+    return;
+  }
+  const v = oddsView;
+  const all = oddsRows(v.level);
+  const subjects = [...new Set(oddsRows("chapter").map((r) => r.subject))].sort();
+  if (v.subject && !subjects.includes(v.subject)) v.subject = "";
+  const rows = sortOdds(v.level === "subject" || !v.subject ? all : all.filter((r) => r.subject === v.subject), v.sort);
+  const pill = (on: boolean, act: string, val: string, label: string) => `<button class="pill ${on ? "on" : ""}" data-odds="${act}" data-v="${esc(val)}" aria-pressed="${on}">${label}</button>`;
+  const units = ch.reduce((n, c) => n + (c.units.length || 1), 0);
+  const sortNames: [OddsSort, string][] = [["next", "Study next"], ["o", "Overall"], ["c", "PYQ cycle"], ["pm", "Prelims↔Mains"], ["ca", "Current affairs"]];
+  body.innerHTML = `<div class="td-card hero qz-home od-hero">
+      <span class="td-kicker">Exam odds · ${ch.length} chapters, ${units} subtopics</span>
+      <span class="td-title">${v.sort === "next" ? "What to study next" : `Most likely by ${sortNames.find(([k]) => k === v.sort)![1].toLowerCase()}`}</span>
+      <span class="td-sub">Odds 0–100: how likely UPSC is to ask it. You: your last answers to its questions. <button class="linkish" data-note="UPSC/00 Table of Contents.md" data-h="How the exam odds are worked out">How the odds are worked out</button></span>
+      ${rows.some((r) => r.qids.length) ? `<div class="qz-actions"><button class="td-go qz-start" data-odds="top">▶ Test the top ${Math.min(20, rows.filter((r) => r.qids.length).length)}</button></div>` : ""}
+      <div class="qz-set"><span class="qz-label">Show</span><div class="pill-row">${pill(v.level === "sub", "level", "sub", "Subtopics")}${pill(v.level === "chapter", "level", "chapter", "Chapters")}${pill(v.level === "subject", "level", "subject", "Subjects")}</div></div>
+      <div class="qz-set"><span class="qz-label">Sort</span><div class="pill-row">${sortNames.map(([k, l]) => pill(v.sort === k, "sort", k, l)).join("")}</div></div>
+      ${v.level !== "subject" && subjects.length > 1 ? `<div class="qz-set"><label class="qz-label" for="odds-subject">Subject</label><select id="odds-subject" class="st-input od-select" data-odds-subject><option value="">All subjects</option>${subjects.map((s) => `<option value="${esc(s)}" ${v.subject === s ? "selected" : ""}>${esc(s)}</option>`).join("")}</select></div>` : ""}
+    </div>
+    <div class="od-list">${rows.slice(0, v.shown).map(oddsRowHtml).join("")}</div>
+    ${rows.length > v.shown ? `<button class="open-btn ghost od-more" data-odds="more">Show ${Math.min(25, rows.length - v.shown)} more (${rows.length - v.shown} left)</button>` : ""}`;
+}
+function oddsClick(act: string, val: string) {
+  const v = oddsView;
+  if (act === "level") (v.level = val as OddsLevel), (v.shown = 25);
+  else if (act === "sort") (v.sort = val as OddsSort), (v.shown = 25);
+  else if (act === "subj") {
+    v.subject = val;
+    v.shown = 25;
+    if (v.level === "subject") v.level = "sub";
+  } else if (act === "more") v.shown += 25;
+  else if (act === "test" || act === "top") {
+    const qs = allQuestions();
+    if (act === "test") {
+      const r = oddsRows(val.startsWith("sid:") ? "sub" : val.startsWith("subject:") ? "subject" : "chapter").find((x) => x.key === val);
+      if (!r) return;
+      const ids = new Set(r.qids);
+      return testNote(qs.filter((q) => ids.has(q.id)), r.title);
+    }
+    // the top of the list: one question from each part in turn, missed and not-tried ones first
+    const rows = sortOdds(v.subject ? oddsRows(v.level === "subject" ? "sub" : v.level).filter((r) => r.subject === v.subject) : oddsRows(v.level === "subject" ? "sub" : v.level), v.sort).filter((r) => r.qids.length);
+    const byId = new Map(qs.map((q) => [q.id, q]));
+    const pick: Question[] = [];
+    const used = new Set<string>();
+    for (let round = 0; pick.length < 20 && round < 5; round++)
+      for (const r of rows) {
+        if (pick.length >= 20) break;
+        const order = [...r.qids].filter((id) => !used.has(id)).sort((a, b) => Number(testResults[a]?.last ?? -1) - Number(testResults[b]?.last ?? -1));
+        const id = order[0];
+        if (id && byId.has(id)) (used.add(id), pick.push(byId.get(id)!));
+      }
+    return startTest(pick, v.sort === "next" ? "Study next" : "Most likely");
+  }
+  saveOddsView();
+  renderHome();
+}
+/** Today: the three parts most worth studying next (high odds, not known yet). */
+function oddsTodayCard(): string {
+  const rows = sortOdds(oddsRows("sub", true), "next").slice(0, 3); // Today ignores the area chips
+  if (!rows.length) return "";
+  return `<div class="td-group"><div class="td-head"><span>Likely to be asked, not known yet</span><button class="linkish" data-section="review" data-view="odds">All odds</button></div>
+    ${rows
+      .map((r) => `<button class="st-row" data-note="${esc(r.note!)}"${r.sid ? ` data-sid="${esc(r.sid)}"` : ""}><span class="st-row-main"><span class="st-row-title">${esc(r.title)}</span><span class="st-row-sub">Odds ${r.odds.o} (${level(r.odds.o)}) · ${esc(youLine(r.qids))} · ${esc(r.sub)}</span></span><span class="st-chev" aria-hidden="true">›</span></button>`)
+      .join("")}</div>`;
+}
+
 // questions for Review → Test (questions.ts), read from the notes the first time the Test view opens
 let questionsCache: (Question & { area: string })[] | null = null;
 /** Every ID in the notes (subtopics "pol4-02", FAANG topics "C05"), built on first search. */
@@ -1587,7 +1755,7 @@ function findSubtopic(root: HTMLElement, sid: string): HTMLElement | null {
 // ---------------------------------------------------------------------------
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T;
-type View = "today" | "plan" | "chapters" | "notes" | "review" | "test" | "downloads" | "practice";
+type View = "today" | "plan" | "chapters" | "notes" | "review" | "test" | "odds" | "downloads" | "practice";
 let tab: View = "today";
 // The app's sections (src/nav.ts). Each shows one or more views of the Study library, chosen with chips under the
 // search box; the area chips (All, UPSC, FAANG) filter every view except Today.
@@ -1596,7 +1764,7 @@ let section: Section = "today";
 const SECTION_VIEWS: Record<Section, { title: string; search: string; views: [View, string][] }> = {
   today: { title: "Today", search: "Search notes, chapters or an ID (pol4-02, C05)…", views: [["today", "Today"]] },
   library: { title: "Library", search: "Search everything, or an ID (pol4-02, C05)…", views: [["notes", "Library"]] },
-  review: { title: "Review", search: "Search cards, questions and problems…", views: [["review", "Cards"], ["test", "Test"], ["practice", "Practice"], ["plan", "Plan"]] },
+  review: { title: "Review", search: "Search cards, questions and problems…", views: [["review", "Cards"], ["test", "Test"], ["odds", "Odds"], ["practice", "Practice"], ["plan", "Plan"]] },
 };
 const viewOf = (s: Section): View => {
   const v = localStorage.getItem(`study:view:${s}`) as View | null;
@@ -1896,6 +2064,7 @@ function renderHome() {
   else if (tab === "notes") renderNotesTree(body);
   else if (tab === "review") renderDecks(body);
   else if (tab === "test") renderTestHome(body);
+  else if (tab === "odds") renderOdds(body);
   else if (tab === "plan") renderPlan(body);
   else renderDownloads(body);
   if (hubRow) body.insertAdjacentHTML("afterbegin", hubRow);
@@ -1939,6 +2108,8 @@ async function renderToday(body: HTMLElement) {
     if (items.length)
       parts.push(`<div class="td-group"><div class="td-head"><span>Today's plan</span><button class="linkish" data-section="review" data-view="plan">Full plan</button></div>${items.map((x) => itemButton(x.next!)).join("")}</div>`);
   }
+  const odds = oddsTodayCard();
+  if (odds) parts.push(odds);
   const rec = recentRows(3);
   if (rec) parts.push(`<div class="td-group"><div class="td-head"><span>Recent notes</span><button class="linkish" data-section="library">Library</button></div>${rec}</div>`);
   // cards due
@@ -3690,7 +3861,7 @@ async function onClick(e: MouseEvent) {
   if (onTestClick(e.target as HTMLElement)) return;
   if (onSkipClick(e.target as HTMLElement)) return;
   const el = (e.target as HTMLElement).closest<HTMLElement>(
-    "[data-group],[data-section],[data-view],[data-practice-folder],[data-act],[data-notefont],[data-codefont],[data-scheme],[data-notesize],[data-outline],[data-problem],[data-runlang],[data-runlimit],[data-tick],[data-plan-block],[data-area],[data-review],[data-grade],.mmd,[data-chapter],[data-bundle],[data-bview],[data-note],[data-page],[data-folder],[data-play],[data-get],[data-rm],[data-seek],[data-sidnote],[data-pick],[data-upnext],[data-setvoice],a.wl",
+    "[data-group],[data-section],[data-view],[data-practice-folder],[data-act],[data-notefont],[data-codefont],[data-scheme],[data-notesize],[data-outline],[data-problem],[data-runlang],[data-runlimit],[data-tick],[data-plan-block],[data-area],[data-review],[data-grade],.mmd,[data-chapter],[data-bundle],[data-bview],[data-odds],[data-note],[data-page],[data-folder],[data-play],[data-get],[data-rm],[data-seek],[data-sidnote],[data-pick],[data-upnext],[data-setvoice],a.wl",
   );
   if (!el) return;
   const d = el.dataset;
@@ -3700,6 +3871,7 @@ async function onClick(e: MouseEvent) {
     if (d.view) localStorage.setItem(`study:view:${d.section}`, d.view);
     return goTab(d.section as Section);
   }
+  if (d.odds) return oddsClick(d.odds, d.v || "");
   if (d.view) {
     tab = d.view as View;
     localStorage.setItem(`study:view:${section}`, tab);
@@ -4061,6 +4233,7 @@ export function initStudy() {
   $("#study-note-skips").addEventListener("change", onSkipChange);
   root.addEventListener("change", async (e) => {
     const inp = e.target as HTMLInputElement;
+    if (inp.dataset.oddsSubject !== undefined) return oddsClick("subj", inp.value);
     if (inp.dataset.act === "file" && inp.files?.[0]) {
       try {
         await loadLibraryFile(inp.files[0]);

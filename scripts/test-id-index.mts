@@ -31,7 +31,7 @@ const nw = ix.byId.get("polt3-02"), old = ix.byId.get("pol4-02");
 ok(!!nw && !!old && nw.path === old.path && nw.title === old.title && old.alias === "polt3-02", "pol4-02 is an earlier name of polt3-02");
 const moved = ix.byId.get("ant1-19");
 ok(!!moved && moved.path.endsWith("Anthropology and Other Disciplines.md") && moved.alias === "antt2-02", `ant1-19 moved to unit 1.2 → ${moved?.path}`);
-ok(findIds(ix, "polt3").length === 24 && findIds(ix, "pol4").length === 24, "a topic and its earlier chapter list 24 subtopics each");
+ok(findIds(ix, "polt3").length === 25 && findIds(ix, "pol4").length === 24, "a topic lists its 25 subtopics, its earlier chapter the 24 that had earlier IDs (A25 was added later)");
 ok(findIds(ix, "pol").filter((x) => x.title === nw?.title).length === 1, "a subject query lists a subtopic once, not under both IDs");
 ok(findIds(ix, "polt3 2")[0]?.id === "polt3-02", "loose typing of a topic ID");
 

@@ -43,7 +43,7 @@ for (const q of t1.slice(0, 5)) record(res, q.id, false);
 for (const q of t1.slice(5)) record(res, q.id, true);
 const missed = pickTest(all, res, { count: 50, focus: "missed" }, rnd);
 ok(missed.length === 5 && missed.every((q) => t1.slice(0, 5).includes(q)), "missed only");
-ok(pickTest(all, res, { count: 9999, focus: "new" }, rnd).length === all.length - 20, "new only");
+ok(pickTest(all, res, { count: all.length, focus: "new" }, rnd).length === all.length - 20, "new only");
 ok(pickTest(all, res, { count: 30, kinds: ["mcq"] }, rnd).every((q) => q.kind === "mcq"), "kind filter");
 ok(pickTest(all, res, { count: 30, pyqOnly: true }, rnd).every((q) => q.pyq), "PYQ filter");
 

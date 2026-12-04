@@ -1572,6 +1572,17 @@ input[type="checkbox"] {
   :root { --bar-h: 38px; }
   #statusbar { font-size: var(--fs-xs); }
 }
+/* phones: three rarer toolbar actions move into ⋮ More, so the book title is readable (it was "Mi…") */
+#btn-more { display: none; }
+@media (max-width: 600px) {
+  #toolbar #btn-search, #toolbar #btn-bookmark, #toolbar #btn-float { display: none !important; }
+  #toolbar #btn-more { display: inline-flex; }
+  /* a long title takes two lines (the bar is tall enough) before it is cut */
+  #book-title { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
+    font-size: var(--fs-md); line-height: 1.25; overflow-wrap: anywhere; }
+}
+#tb-more button { min-height: var(--hit); }
+#tb-more button:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
 @media (max-width: 360px) {
   .icon-btn { width: 34px; }
   #book-title { font-size: var(--fs-md); }

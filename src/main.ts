@@ -2481,6 +2481,17 @@ async function openBook(record: BookRecord) {
     doc.addEventListener("keyup", onKey);
     doc.addEventListener("pointerup", () => onSelection(index, doc));
 
+    // the page is in its own frame: a tap on it while ⋮ More is open only closes the menu (no bar toggle, no link)
+    doc.addEventListener(
+      "click",
+      (ev) => {
+        if ($("#tb-more").hidden) return;
+        ev.stopPropagation();
+        ev.preventDefault();
+        closeTbMore();
+      },
+      true,
+    );
     // tap on the page (not a link) toggles the bars in immersive mode
     doc.addEventListener("click", (ev) => {
       const a = (ev.target as HTMLElement)?.closest?.("a");
@@ -3508,6 +3519,66 @@ function wireAddMenu() {
   window.addEventListener("scroll", () => closeAddMenu(), true);
 }
 
+// ---- Reader toolbar ⋮ More (phones): Search, Bookmark, Float ----
+function closeTbMore(focusBack = false) {
+  const m = $("#tb-more");
+  if (m.hidden) return;
+  m.hidden = true;
+  $("#btn-more").setAttribute("aria-expanded", "false");
+  if (focusBack) $("#btn-more").focus();
+}
+function wireTbMore() {
+  const m = $("#tb-more");
+  const btn = $("#btn-more");
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (!m.hidden) return closeTbMore();
+    m.querySelector<HTMLElement>('[data-tb="float"]')!.hidden = !(PLATFORM === "desktop" || PLATFORM === "android");
+    m.hidden = false;
+    const r = btn.getBoundingClientRect();
+    m.style.left = Math.max(8, Math.min(r.right - m.offsetWidth, window.innerWidth - m.offsetWidth - 8)) + "px";
+    m.style.top = r.bottom + 4 + "px";
+    btn.setAttribute("aria-expanded", "true");
+    m.querySelector<HTMLElement>("button:not([hidden])")?.focus();
+  });
+  // a tap outside the open menu only closes it (it must not also turn the page)
+  document.addEventListener(
+    "click",
+    (e) => {
+      const t = e.target as HTMLElement;
+      if (m.hidden || t.closest?.("#tb-more") || t.closest?.("#btn-more")) return;
+      e.stopPropagation();
+      e.preventDefault();
+      closeTbMore();
+    },
+    true,
+  );
+  m.addEventListener("keydown", (e) => {
+    const items = [...m.querySelectorAll<HTMLElement>("button:not([hidden])")];
+    const i = items.indexOf(document.activeElement as HTMLElement);
+    if (e.key === "Escape") closeTbMore(true);
+    else if (e.key === "ArrowDown") items[(i + 1) % items.length]?.focus();
+    else if (e.key === "ArrowUp") items[(i - 1 + items.length) % items.length]?.focus();
+    else return;
+    e.preventDefault();
+  });
+  m.addEventListener("click", (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>("[data-tb]");
+    if (!b) return;
+    closeTbMore();
+    if (b.dataset.tb === "search") $("#btn-search").click();
+    else if (b.dataset.tb === "float") $("#btn-float").click();
+    else {
+      // the button's own flash is hidden on phones: say it in words
+      const cfi = view?.lastLocation?.cfi;
+      const had = !!cfi && bookmarks.some((x) => x.cfi === cfi);
+      addBookmark();
+      showToast(had ? "This page is already bookmarked" : cfi ? "Page bookmarked" : "Open a book first");
+    }
+  });
+  window.addEventListener("scroll", () => closeTbMore(), true);
+}
+
 function wireLibraryClipboard() {
   $("#book-ctx").addEventListener("click", (e) => {
     const b = (e.target as HTMLElement).closest("button") as HTMLButtonElement | null;
@@ -4362,6 +4433,10 @@ function handleBack(): boolean {
     closeAddMenu(true);
     return true;
   }
+  if (!$("#tb-more").hidden) {
+    closeTbMore(true);
+    return true;
+  }
   if (!$("#book-ctx").hidden) {
     $("#book-ctx").hidden = true;
     return true;
@@ -4987,6 +5062,7 @@ function wireUi() {
   });
   wireLibraryClipboard();
   wireAddMenu();
+  wireTbMore();
 
   // Back navigation: Esc on desktop/web, Android hardware back (via native bridge)
   document.addEventListener("keydown", (e) => {

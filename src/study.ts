@@ -2038,7 +2038,7 @@ function renderHome() {
   $("#study-areas").hidden = section === "today" || section === "library"; // Library's folders already split UPSC and FAANG
   const body = $("#study-body");
   parkBooks();
-  body.classList.remove("has-setup"); // Today sets it again when its setup card is the one primary action
+  if (tab !== "today") body.classList.remove("has-setup"); // Today keeps it until it knows (no flash of a filled Resume while it loads)
   const q = $<HTMLInputElement>("#study-q").value.trim();
   paintSync();
   if (!lib) {
@@ -2077,6 +2077,8 @@ async function renderToday(body: HTMLElement) {
   const parts: string[] = [];
   // continue reading: the last book opened in the Library
   const books = (await listBooks().catch(() => [])).filter((b) => !b.evicted).sort((a, b) => (b.lastOpened || 0) - (a.lastOpened || 0));
+  // another section was opened while the books loaded: writing Today now would wipe it (and the Books pane in it)
+  if (tab !== "today" || !body.isConnected) return;
   const bk = books[0];
   // one primary action: the most recent of reading and listening comes first, with a Resume button
   const cur = st.track ? trackIndex.get(st.track) : undefined;
@@ -2120,6 +2122,7 @@ async function renderToday(body: HTMLElement) {
       <span class="td-sub">${d.due && d.fresh ? `${d.fresh} new · ` : ""}${cards.length} cards in all</span></button>`);
   }
   if (!parts.length) parts.push(`<p class="st-note">Open a book in Library, or a chapter in Listen, and it shows up here.</p>`);
+  parkBooks();
   body.innerHTML = parts.join("");
   const su = setupCard();
   if (su) {
@@ -2215,7 +2218,7 @@ function recentRows(max: number): string {
     .map((r) => ({ r, n: resolveNote(r.path) }))
     .filter((x) => x.n)
     .slice(0, max)
-    .map(({ r, n }) => `<button class="st-row" data-note="${esc(n!.path)}"><span class="st-row-main"><span class="st-row-title">${esc(n!.title)}</span><span class="st-row-sub">${esc(n!.path.split("/").slice(-2, -1)[0] || "")} · ${agoShort(r.at)}${agoShort(r.at) === "now" ? "" : " ago"}</span></span><span class="st-chev" aria-hidden="true">›</span></button>`)
+    .map(({ r, n }) => `<button class="st-row" data-note="${esc(n!.path)}"><span class="st-row-main"><span class="st-row-title">${esc(n!.title)}</span><span class="st-row-sub">${esc([n!.path.split("/").slice(-2, -1)[0] || "", `${agoShort(r.at)}${agoShort(r.at) === "now" ? "" : " ago"}`].filter(Boolean).join(" · "))}</span></span><span class="st-chev" aria-hidden="true">›</span></button>`)
     .join("");
 }
 
@@ -2244,7 +2247,7 @@ function bundleRow(c: Chapter): string {
     <button class="st-row" data-bundle="${esc(c.key)}"><span class="st-row-main"><span class="st-row-title">${icon("book")} ${esc(c.title)}</span>
       <span class="st-row-sub">${esc(parts.join(" · "))}${pct ? ` · ${pct}% heard` : ""}</span>
       ${t ? `<span class="st-bar"><span style="width:${pct}%"></span></span>` : ""}</span></button>
-    ${t ? `<button class="icon-btn st-bundle-play" data-play="${esc(t.id)}" aria-label="${playing ? "Playing" : "Listen to"} ${esc(c.title)}" title="Listen">${playing ? ICON.pause : ICON.play}</button>` : ""}
+    ${t ? `<button class="icon-btn st-bundle-play" data-play="${esc(t.id)}" data-on="${playing}" aria-label="${playing ? "Pause" : "Listen to"} ${esc(c.title)}" title="${playing ? "Pause" : "Listen"}">${playing ? ICON.pause : ICON.play}</button>` : ""}
   </div>`;
 }
 
@@ -2298,7 +2301,7 @@ function renderNotesTree(body: HTMLElement) {
       }
     })();
     html += `<div class="st-h bk-head"><span>Books</span><span class="bk-tools">
-      <span class="bk-view" role="group" aria-label="Show books as"><button class="chip ${bv === "grid" ? "on" : ""}" data-bview="grid" aria-pressed="${bv === "grid"}">Grid</button><button class="chip ${bv === "list" ? "on" : ""}" data-bview="list" aria-pressed="${bv === "list"}">List</button></span></span></div><div id="books-slot"></div>`;
+      <span class="bk-view" role="group" aria-label="Show books as"><button class="chip ${bv === "grid" ? "on" : ""}" data-bview="grid" aria-pressed="${bv === "grid"}">Grid</button><button class="chip ${bv === "list" ? "on" : ""}" data-bview="list" aria-pressed="${bv === "list"}">List</button></span><button class="chip bk-add" data-books-add aria-haspopup="menu" aria-expanded="false" aria-controls="add-menu">＋ Add</button></span></div><div id="books-slot"></div>`;
     const more = [...folders].filter(([f]) => !studyRoots().includes(f)).sort((a, b) => a[0].localeCompare(b[0]));
     if (more.length || files.length) html += `<h3 class="st-h">More</h3>`;
     for (const [f, n] of more) html += folderRow(f, n);
@@ -3360,6 +3363,26 @@ function onPageMessage(e: MessageEvent) {
 
 // ---- mini player -------------------------------------------------------------------
 let bundleBarKey = "";
+/** The ▶/⏸ on chapter rows follows play and pause from anywhere (player, notification, headset), without redrawing the list. */
+let rowPlayKey = "";
+function paintRowPlay() {
+  const k = now ? `${now.chapter.key}|${now.playing}` : "";
+  if (k === rowPlayKey) return;
+  rowPlayKey = k;
+  // Today's "Continue listening" card shows where you are: redraw it when playback pauses (it is drawn once per visit)
+  if (now && !now.playing && section === "today" && document.querySelectorAll(".st-screen.open").length === 1 && $("#study-home").classList.contains("open"))
+    renderHome();
+  document.querySelectorAll<HTMLElement>(".st-bundle-play[data-play]").forEach((b) => {
+    const c = trackIndex.get(b.dataset.play!)?.chapter;
+    if (!c) return;
+    const on = !!now && now.chapter.key === c.key && now.playing;
+    if (b.dataset.on === String(on)) return;
+    b.dataset.on = String(on);
+    b.innerHTML = on ? ICON.pause : ICON.play;
+    b.setAttribute("aria-label", `${on ? "Pause" : "Listen to"} ${c.title}`);
+  });
+}
+
 function paintPlayer() {
   // the chapter note's Listen bar follows play and pause (redrawn only when that changes)
   const bk = `${noteOpen?.path || ""}|${now?.track.id || ""}|${!!now?.playing}`;
@@ -3367,6 +3390,7 @@ function paintPlayer() {
     bundleBarKey = bk;
     paintBundleBar(noteOpen.path);
   }
+  paintRowPlay();
   const bar = $("#study-player");
   if (!now) {
     bar.hidden = true;
@@ -4100,7 +4124,18 @@ async function onClick(e: MouseEvent) {
   if (d.page) return openPage(d.page);
   if (d.play) {
     const info = trackIndex.get(d.play);
-    if (info) await play(info.track, info.chapter).catch((err) => toast(String(err?.message || err)));
+    if (!info) return;
+    // the chapter that is already loaded: pause or go on, never load it again from the start of its saved place
+    if (now && now.chapter.key === info.chapter.key) {
+      const toggles = el.classList.contains("st-bundle-play") || el.classList.contains("nb-play");
+      if (toggles || !now.playing) {
+        now.playing = !now.playing; // the icon changes at once; the player's next state report confirms it
+        cmd("toggle");
+        paintPlayer();
+      }
+      return;
+    }
+    await play(info.track, info.chapter).catch((err) => toast(String(err?.message || err)));
     return rerender();
   }
   if (d.get) {

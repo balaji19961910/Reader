@@ -13,13 +13,16 @@ let usedTheme = "";
 const DARK = new Set(["dark", "nord", "solarizeddark", "black", "dusk", "midnight", "ocean"]);
 const isDark = () => DARK.has(document.body.dataset.theme || "");
 
-function mermaid(): Promise<Mermaid> {
+// The diagram is measured and drawn in the note's own font: with "inherit" mermaid measured labels in the app's
+// font but the note drew them in its (wider) note font, so text ran past the boxes and was cut off.
+function mermaid(fontFamily: string): Promise<Mermaid> {
   if (!lib) lib = import("mermaid").then((m) => m.default);
   return lib.then((m) => {
     const theme = isDark() ? "dark" : "default";
-    if (theme !== usedTheme) {
-      m.initialize({ startOnLoad: false, securityLevel: "strict", theme, fontFamily: "inherit" });
-      usedTheme = theme;
+    const key = `${theme}|${fontFamily}`;
+    if (key !== usedTheme) {
+      m.initialize({ startOnLoad: false, securityLevel: "strict", theme, fontFamily, themeVariables: { fontFamily } });
+      usedTheme = key;
     }
     return m;
   });
@@ -31,7 +34,7 @@ async function draw(box: HTMLElement) {
   const src = box.dataset.src || "";
   await (queue = queue.then(async () => {
     try {
-      const m = await mermaid();
+      const m = await mermaid(getComputedStyle(box).fontFamily || "sans-serif");
       const { svg } = await m.render(`mmd-${++seq}`, src);
       box.innerHTML = svg;
       box.dataset.state = "done";

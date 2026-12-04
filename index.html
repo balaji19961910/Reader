@@ -95,12 +95,19 @@
         </div>
       </div>
       <div id="book-grid" class="book-grid">
-        <p id="empty-hint" class="hint">No books yet. Tap “Open book” to add a file.</p>
+        <p id="empty-hint" class="hint">No books here yet. Use “＋ Add” to open a book file.</p>
       </div>
       </div>
     </section>
 
     <!-- long-press / right-click menu on a library book -->
+    <!-- "＋ Add" on the Library's Books heading: every way to add books, in one menu -->
+    <div id="add-menu" class="ctx-menu" role="menu" aria-label="Add books" hidden>
+      <button role="menuitem" data-add="file">Open a book file…</button>
+      <button role="menuitem" data-add="folder">New folder</button>
+      <button role="menuitem" data-add="device">Show a folder on this device…</button>
+      <button role="menuitem" data-add="drive">Show a Google Drive folder…</button>
+    </div>
     <div id="book-ctx" class="ctx-menu" hidden>
       <button data-act="cut">✂ Move to a folder…</button>
       <button data-act="copy">⧉ Copy to a folder…</button>

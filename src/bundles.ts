@@ -111,6 +111,22 @@ export function renameBundle(id: string, title: string) {
 }
 
 /** "EPUB", "PDF" … for a member, or its label. */
+/** One short line for a bundle's copies: "2013 & 2006 editions · EPUB, PDF", "2 volumes · PDF". */
+export function bundleSummary(b: Bundle): string {
+  const FORMAT = /^(EPUB|PDF|MOBI|AZW3?|FB2|CBZ|CBR|TXT|DJVU|DOCX?)$/i;
+  const kinds: string[] = [];
+  const formats: string[] = [];
+  for (const f of b.files) {
+    const ext = (f.split(".").pop() || "").toUpperCase();
+    if (ext && !formats.includes(ext)) formats.push(ext);
+    for (const part of memberLabel(b, f).split(" · ").map((x) => x.trim()).filter(Boolean))
+      if (!FORMAT.test(part) && !kinds.includes(part)) kinds.push(part);
+  }
+  let k = kinds.join(", ");
+  if (kinds.length > 1 && kinds.every((x) => /^\S+ edition$/i.test(x))) k = `${kinds.map((x) => x.replace(/ edition$/i, "")).join(" & ")} editions`;
+  else if (kinds.length > 1 && kinds.every((x) => /^volume\b/i.test(x))) k = `${kinds.length} volumes`;
+  return [k, formats.join(", ")].filter(Boolean).join(" · ");
+}
 export function memberLabel(b: Bundle, fileName: string): string {
   const l = b.labels && Object.entries(b.labels).find(([k]) => same(k, fileName))?.[1];
   return l || (fileName.split(".").pop() || "").toUpperCase();

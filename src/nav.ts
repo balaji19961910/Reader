@@ -70,6 +70,8 @@ export function closeBooks() {
 
 /** Reading a book: full screen, no tabs. */
 export function setReading(on: boolean) {
+  // the sections sit above the reader: a book opened from Today, Library's Books or a search must not open under them
+  if (on) hooks?.closeSections();
   document.body.classList.toggle("reading", on);
   // the book reader sits under the sections: while it is covered, its buttons leave the Tab order (antislop R-32)
   for (const id of ["toolbar", "reader", "statusbar"]) document.getElementById(id)?.toggleAttribute("inert", !on);

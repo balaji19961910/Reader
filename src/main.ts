@@ -3,7 +3,7 @@ import { icon } from "./icons";
 import { KIND_ICON, devicesWith, elsewhere, onInventories } from "./devices";
 import { setBookImporter } from "./lan";
 import { undoable } from "./undo";
-import { bundleById, bundleOfFile, bundles, bundleWith, memberLabel, onBundlesChange, removeFromBundle, type Bundle } from "./bundles";
+import { bundleById, bundleOfFile, bundles, bundleSummary, bundleWith, memberLabel, onBundlesChange, removeFromBundle, type Bundle } from "./bundles";
 import { driveDownload, driveListTree } from "./gdrive";
 import { addShelf, downloadShelfItem, isConfigShelf, onShelfChange, removeShelf, rescanShelf, shelfFolders, shelfItems, shelfState } from "./driveShelf";
 import { driveConnected as shelfDriveOn } from "./gdrive";
@@ -2905,17 +2905,16 @@ function renderFolders(localIds: Set<string>) {
   if (currentFolder || !foldersAvailable()) return;
   const srcs = localSources();
   const bar = document.createElement("div");
+  bar.hidden = !srcs.length; // adding a folder is in the "＋ Add" menu
   bar.className = "lf-bar";
   bar.innerHTML =
     srcs.map((s) => `<span class="lf-chip">${icon("folder")} ${escapeHtml(s.label)} <small>${localItems().filter((i) => i.source === s.id).length}</small><button class="lf-x" data-lf-rm="${escapeHtml(s.id)}" title="Stop showing this folder (files stay where they are)" aria-label="Remove folder ${escapeHtml(s.label)}">✕</button></span>`).join("") +
-    (srcs.length ? `<button class="open-btn ghost lf-btn" data-lf="rescan" title="List the folders again">↻ Rescan</button>` : "") +
-    `<button class="open-btn ghost lf-btn" data-lf="add">＋ Add folder</button>`;
+    (srcs.length ? `<button class="open-btn ghost lf-btn" data-lf="rescan" title="List the folders again" aria-label="List the folders on this device again">↻</button>` : "");
   bar.addEventListener("click", async (e) => {
     const t = (e.target as HTMLElement).closest<HTMLElement>("[data-lf],[data-lf-rm]");
     if (!t) return;
     try {
       if (t.dataset.lfRm) removeFolder(t.dataset.lfRm);
-      else if (t.dataset.lf === "add") showToast(await addFolder());
       else showToast(await rescan());
     } catch (err: any) {
       showToast(err?.message || String(err));
@@ -2963,7 +2962,6 @@ const whereOf = (m: Member) => (m.own && !m.own.evicted ? "Here" : m.local ? `Fo
 function bundleCard(b: Bundle, books: BookRecord[]): HTMLElement {
   const ms = membersOf(b, books);
   const cover = ms.find((m) => m.own?.cover)?.own?.cover;
-  const kinds = [...new Set(ms.map((m) => memberLabel(b, m.file)))];
   const card = document.createElement("div");
   card.className = "book-card bundle";
   card.innerHTML = `
@@ -2971,7 +2969,7 @@ function bundleCard(b: Bundle, books: BookRecord[]): HTMLElement {
     <div class="meta">
       <div class="t">${escapeHtml(b.title)}</div>
       <div class="a">${escapeHtml(b.author || "")}</div>
-      <div class="loc">${escapeHtml([kinds.join(" · "), b.audio ? "Audio" : ""].filter(Boolean).join(" · "))}</div>
+      <div class="loc">${escapeHtml([bundleSummary(b), b.audio ? "Audio" : ""].filter(Boolean).join(" · "))}</div>
     </div>`;
   const open = () => void openBundleSheet(b.id);
   card.addEventListener("click", open);
@@ -3121,20 +3119,15 @@ function renderShelf(localIds: Set<string>) {
     folders
       .map((f) => `<span class="lf-chip" title="Google Drive → My Drive/${escapeHtml(f.folder)}">${icon("cloud")} ${escapeHtml(f.folder)} <small>${count(f.folder)}</small>${isConfigShelf(f.folder) ? "" : `<button class="lf-x" data-ds-rm="${escapeHtml(f.folder)}" title="Stop showing this Drive folder (the books stay in Drive)" aria-label="Remove library ${escapeHtml(f.folder)}">✕</button>`}</span>`)
       .join("") +
-    (folders.length ? `<button class="open-btn ghost lf-btn" data-ds="rescan" title="List the Drive folders again">↻</button>` : "") +
-    `<form class="ds-add" data-ds-form hidden><input class="ds-input" name="folder" placeholder="Folder in My Drive, e.g. Books/Novels" autocomplete="off" spellcheck="false" aria-label="Drive folder"><button class="open-btn lf-btn" type="submit">Add</button></form>` +
-    `<button class="open-btn ghost lf-btn" data-ds="add" title="Show the books of a Google Drive folder here">＋ Drive folder</button>`;
+    (folders.length ? `<button class="open-btn ghost lf-btn" data-ds="rescan" title="List the Drive folders again" aria-label="List the Drive folders again">↻</button>` : "") +
+    `<form class="ds-add" data-ds-form hidden><input class="ds-input" name="folder" placeholder="Folder in My Drive, e.g. Books/Novels" autocomplete="off" spellcheck="false" aria-label="Drive folder"><button class="open-btn lf-btn" type="submit">Add</button></form>`;
+  bar.hidden = !folders.length; // "＋ Add → Show a Google Drive folder…" opens the form
   bar.addEventListener("click", async (e) => {
     const t = (e.target as HTMLElement).closest<HTMLElement>("[data-ds],[data-ds-rm]");
     if (!t) return;
     try {
       if (t.dataset.dsRm) removeShelf(t.dataset.dsRm);
-      else if (t.dataset.ds === "add") {
-        if (!shelfDriveOn()) return showToast("Connect Google Drive first (Settings → Sync).");
-        const f = bar.querySelector<HTMLFormElement>("[data-ds-form]")!;
-        f.hidden = !f.hidden;
-        if (!f.hidden) f.querySelector("input")!.focus();
-      } else {
+      else {
         showToast("Listing your Drive libraries…");
         showToast((await rescanShelf(true)) || "Connect Google Drive to list your Drive libraries.");
       }
@@ -3225,17 +3218,23 @@ async function refreshLibrary() {
   updatePasteBtn();
   const subfolders = childFolders(currentFolder, folders, books);
   const here = books.filter((b) => (b.folder || "") === currentFolder && !bundleOfFile(b.fileName)); // bundled books show as their bundle
-  emptyHint.style.display = subfolders.length || here.length ? "none" : "block";
+  // a bundle shows in the folder of its first copy on this device (the Library's top when it has none here)
+  const bundleFolder = (bu: Bundle) => membersOf(bu, books).find((m) => m.own)?.own?.folder || "";
+  const bundlesHere = bundles().filter((bu) => bundleFolder(bu) === currentFolder);
+  const inTree = (f: string, path: string) => f === path || f.startsWith(path + "/");
+  emptyHint.style.display = subfolders.length || here.length || bundlesHere.length ? "none" : "block";
 
   // folder cards first
   for (const path of subfolders) {
-    const count = books.filter((b) => (b.folder || "") === path || b.folder?.startsWith(path + "/")).length;
+    // items as the folder shows them: each bundle once, its copies not again
+    const count =
+      books.filter((b) => inTree(b.folder || "", path) && !bundleOfFile(b.fileName)).length + bundles().filter((bu) => inTree(bundleFolder(bu), path)).length;
     const card = document.createElement("div");
     card.className = "folder-card";
     card.innerHTML = `
-      <div class="folder-ico"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M10 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-2z"/></svg></div>
-      <div class="folder-name">${escapeHtml(folderName(path))}</div>
-      <div class="folder-count">${count} item${count === 1 ? "" : "s"}</div>
+      <div class="folder-cover"><div class="folder-ico"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M10 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-2z"/></svg></div></div>
+      <div class="meta"><div class="folder-name">${escapeHtml(folderName(path))}</div>
+      <div class="folder-count">${count} item${count === 1 ? "" : "s"}</div></div>
       <button class="f-ren" title="Rename" aria-label="Rename folder ${escapeHtml(folderName(path))}"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg></button>
       <button class="f-del" title="Delete folder" aria-label="Delete folder ${escapeHtml(folderName(path))}"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg></button>`;
     const openFolder = () => {
@@ -3268,8 +3267,7 @@ async function refreshLibrary() {
   }
 
   // bundles (at the top of Books): one card for a book's copies, versions and volumes
-  if (!currentFolder) for (const bu of bundles()) bookGrid.appendChild(bundleCard(bu, books));
-  if (!currentFolder && bundles().length) emptyHint.style.display = "none";
+  for (const bu of bundlesHere) bookGrid.appendChild(bundleCard(bu, books));
   // then books in this folder
   for (const b of here) {
     const card = document.createElement("div");
@@ -3435,6 +3433,79 @@ function openBookCtx(x: number, y: number, id: string) {
   m.hidden = false;
   m.style.left = Math.min(x, window.innerWidth - 230) + "px";
   m.style.top = Math.min(y, window.innerHeight - 110) + "px";
+}
+
+/** "＋ Add" on the Books heading: open a book file, a new folder, a device folder or a Google Drive folder. */
+function openDriveForm() {
+  if (!shelfDriveOn()) return showToast("Connect Google Drive first (Settings → Sync).");
+  const bar = bookGrid.querySelector<HTMLElement>(".ds-bar");
+  const f = bar?.querySelector<HTMLFormElement>("[data-ds-form]");
+  if (!bar || !f) return;
+  bar.hidden = false;
+  f.hidden = false;
+  f.querySelector("input")!.focus();
+}
+function closeAddMenu(focusBack = false) {
+  const m = $("#add-menu");
+  if (m.hidden) return;
+  m.hidden = true;
+  const btn = document.querySelector<HTMLElement>("[data-books-add]");
+  btn?.setAttribute("aria-expanded", "false");
+  if (focusBack) btn?.focus();
+}
+function wireAddMenu() {
+  const m = $("#add-menu");
+  document.addEventListener("click", (e) => {
+    const btn = (e.target as HTMLElement).closest?.<HTMLElement>("[data-books-add]");
+    if (btn) {
+      e.stopPropagation();
+      if (!m.hidden) return closeAddMenu();
+      m.querySelector<HTMLElement>('[data-add="device"]')!.hidden = !foldersAvailable();
+      m.hidden = false;
+      const r = btn.getBoundingClientRect();
+      m.style.left = Math.max(8, Math.min(r.right - m.offsetWidth, window.innerWidth - m.offsetWidth - 8)) + "px";
+      const below = r.bottom + 4;
+      m.style.top = (below + m.offsetHeight > window.innerHeight - 8 ? Math.max(8, r.top - m.offsetHeight - 4) : below) + "px";
+      btn.setAttribute("aria-expanded", "true");
+      m.querySelector<HTMLElement>("button:not([hidden])")?.focus();
+      return;
+    }
+  });
+  // a tap outside the open menu only closes it (it must not also open the book or folder under the finger)
+  document.addEventListener(
+    "click",
+    (e) => {
+      const t = e.target as HTMLElement;
+      if (m.hidden || t.closest?.("#add-menu") || t.closest?.("[data-books-add]")) return;
+      e.stopPropagation();
+      e.preventDefault();
+      closeAddMenu();
+    },
+    true,
+  );
+  m.addEventListener("keydown", (e) => {
+    const items = [...m.querySelectorAll<HTMLElement>("button:not([hidden])")];
+    const i = items.indexOf(document.activeElement as HTMLElement);
+    if (e.key === "Escape") closeAddMenu(true);
+    else if (e.key === "ArrowDown") items[(i + 1) % items.length]?.focus();
+    else if (e.key === "ArrowUp") items[(i - 1 + items.length) % items.length]?.focus();
+    else return;
+    e.preventDefault();
+  });
+  m.addEventListener("click", async (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>("[data-add]");
+    if (!b) return;
+    closeAddMenu();
+    try {
+      if (b.dataset.add === "file") fileInput.click();
+      else if (b.dataset.add === "folder") await newFolder();
+      else if (b.dataset.add === "device") showToast(await addFolder());
+      else openDriveForm();
+    } catch (err: any) {
+      showToast(err?.message || String(err));
+    }
+  });
+  window.addEventListener("scroll", () => closeAddMenu(), true);
 }
 
 function wireLibraryClipboard() {
@@ -4286,6 +4357,15 @@ function openSheet(): HTMLElement | null {
 // folder → (at the library root) signal the caller it's safe to exit.
 // Returns false only when there's nothing left to go back to.
 function handleBack(): boolean {
+  // an open menu closes first (Back must not leave the screen with the menu still floating over the next one)
+  if (!$("#add-menu").hidden) {
+    closeAddMenu(true);
+    return true;
+  }
+  if (!$("#book-ctx").hidden) {
+    $("#book-ctx").hidden = true;
+    return true;
+  }
   if (studyBack()) return true;
   const sheet = openSheet();
   if (sheet) {
@@ -4906,6 +4986,7 @@ function wireUi() {
     stopTTS();
   });
   wireLibraryClipboard();
+  wireAddMenu();
 
   // Back navigation: Esc on desktop/web, Android hardware back (via native bridge)
   document.addEventListener("keydown", (e) => {

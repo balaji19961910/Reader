@@ -70,8 +70,8 @@ export function calloutKind(title: string, type = ""): SkipKind | null {
 /** Which kind a heading's section is; `lead` = the text right under it is an introduction. */
 export function headingKind(text: string): { kind: SkipKind | null; lead: boolean } {
   const t = clean(text);
-  // a subtopic (A6., B11. …) is core content, whatever its title says ("Chapter wrap-up — … at a glance")
-  if (/^[a-z]{1,2}\d+\.\s/.test(t)) return { kind: null, lead: false };
+  // a subtopic (A6., B11. …, or "9. A6 · …" since 5 Dec 2026) is core content, whatever its title says ("… at a glance")
+  if (/^[a-z]{1,2}\d+(?:\.|\s*·)\s/.test(t)) return { kind: null, lead: false };
   const lead = /^chapter \d+\s*[—–:-]/.test(t) || /^part [ivxlc]+\s*[—–:-]/.test(t);
   if (/beyond the book/.test(t)) return { kind: "beyond", lead: false };
   if (/^(more details|further reading|deeper reading)\b/.test(t)) return { kind: "more", lead: false };

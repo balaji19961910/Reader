@@ -361,6 +361,10 @@ foliate-view { display: block; width: 100%; height: 100%; }
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
 }
 .book-card .cover img { width: 100%; height: 100%; object-fit: cover; }
+/* Drive's thumbnail lies over the cloth (and its title) of a book not downloaded; the cloth shows if it fails */
+.book-card .cover img.shelf-thumb { position: absolute; inset: 0; z-index: 0; background: var(--cover, #23395b); }
+.book-card .cover.has-thumb > span:not(.bs-count) { visibility: hidden; }
+.book-card .cover .bs-count { z-index: 1; }
 .book-card .meta { margin-top: var(--sp-2); }
 .book-card .t { font-size: var(--fs-md); font-weight: var(--fw-semi); line-height: 1.25; }
 .book-card .a { font-size: var(--fs-xs); color: color-mix(in srgb, currentColor calc(var(--o-muted) * 100%), transparent); }

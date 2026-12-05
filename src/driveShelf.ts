@@ -26,6 +26,7 @@ export interface ShelfItem {
   type: string;
   folder: string; // the shelf folder ("Books")
   rel: string; // path inside it ("Polity/Democratic Politics.pdf")
+  thumb?: string; // Drive's thumbnail of the first page (a short-lived link, refreshed with the list); the cover until it is opened
 }
 
 const SCAN = "sources:drive-scan";
@@ -137,11 +138,14 @@ export function rescanShelf(force = false): Promise<string> {
             type: (e.name.split(".").pop() || "").toLowerCase(),
             folder: f.folder,
             rel: e.rel,
+            thumb: e.thumb,
           });
       }
       next.sort((a, b) => a.rel.localeCompare(b.rel, undefined, { sensitivity: "base" }));
       scannedAt = Date.now();
-      const same = JSON.stringify(next) === JSON.stringify(items);
+      // the thumbnail links are signed again on every list: a list that differs only in them does not redraw the Library
+      const plain = (l: ShelfItem[]) => JSON.stringify(l.map(({ thumb, ...x }) => ({ ...x, t: !!thumb })));
+      const same = plain(next) === plain(items);
       items = next;
       if (!same) changed();
       else localStorage.setItem(SCAN, JSON.stringify({ at: scannedAt, items }));

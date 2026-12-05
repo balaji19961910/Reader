@@ -2836,6 +2836,25 @@ function makeOpenable(el: HTMLElement, label: string, open: () => void) {
 }
 /** A book without cover art: one solid book-cloth colour picked from its title (DESIGN.md → Palette). */
 const COVER_COLORS = ["#1f4e5f", "#6b2a30", "#2f4a2a", "#23395b", "#6b3d1f", "#4a4a4a", "#5a3a5e", "#7a5a12"];
+/** Drive's thumbnail over the book-cloth cover of a book not downloaded yet; it removes itself when it cannot load
+ *  (an expired link while offline, no thumbnail), so the title on the cloth shows. */
+function shelfThumb(cover: HTMLElement, thumb?: string) {
+  if (!thumb || !/^https:\/\//.test(thumb)) return;
+  const img = document.createElement("img");
+  img.className = "shelf-thumb";
+  img.alt = "";
+  img.loading = "lazy";
+  img.decoding = "async";
+  img.referrerPolicy = "no-referrer";
+  img.src = thumb.replace(/=s\d+$/, "=s400"); // a sharper picture than the 220 px default
+  img.addEventListener("error", () => img.remove());
+  img.addEventListener("load", () => {
+    // Drive sends a tiny grey icon for files it cannot picture: keep the cloth then
+    if (img.naturalWidth < 60) img.remove();
+    else cover.classList.add("has-thumb");
+  });
+  cover.appendChild(img);
+}
 function coverStyle(title: string): string {
   let h = 0;
   for (const ch of title) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
@@ -2973,6 +2992,7 @@ const whereOf = (m: Member) => (m.own && !m.own.evicted ? "Here" : m.local ? `Fo
 function bundleCard(b: Bundle, books: BookRecord[]): HTMLElement {
   const ms = membersOf(b, books);
   const cover = ms.find((m) => m.own?.cover)?.own?.cover;
+  const thumb = cover ? undefined : ms.find((m) => m.shelf?.thumb)?.shelf?.thumb; // no copy downloaded yet: Drive's picture
   const card = document.createElement("div");
   card.className = "book-card bundle";
   card.innerHTML = `
@@ -2982,6 +3002,7 @@ function bundleCard(b: Bundle, books: BookRecord[]): HTMLElement {
       <div class="a">${escapeHtml(b.author || "")}</div>
       <div class="loc">${escapeHtml([bundleSummary(b), b.audio ? "Audio" : ""].filter(Boolean).join(" · "))}</div>
     </div>`;
+  shelfThumb(card.querySelector<HTMLElement>(".cover")!, thumb);
   const open = () => void openBundleSheet(b.id);
   card.addEventListener("click", open);
   makeOpenable(card, `Open the bundle ${b.title}: ${ms.length} copies${b.audio ? " and audio" : ""}`, open);
@@ -3190,6 +3211,7 @@ function renderShelf(localIds: Set<string>) {
         <div class="a">${escapeHtml(it.type.toUpperCase())} · ${Math.max(1, Math.round(it.size / 1e6))} MB</div>
         <div class="loc" title="My Drive/${escapeHtml(it.folder)}/${escapeHtml(it.rel)}">${icon("cloud")} ${escapeHtml(sub)}</div>
       </div>`;
+    shelfThumb(card.querySelector<HTMLElement>(".cover")!, it.thumb);
     const openShelf = async () => {
       if (shelfOpening) return showToast(`Still downloading ${shelfOpening}…`);
       shelfOpening = it.title;
